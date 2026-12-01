@@ -2,6 +2,8 @@
 
 Bot de WhatsApp con temática de Dragon Ball (Goku), hecho con **Baileys**. Trae menú temático, economía, gacha de personajes, stickers (incluidos stickers con audio), descargas, comandos de owner y sub-bots.
 
+Usa el motor **Baileys actualizado** de [`Andresv27728/baileys-beta`](https://github.com/Andresv27728/baileys-beta), que corrige el error `Connection Closed` al pedir el código de emparejamiento y soporta las funciones nuevas de WhatsApp.
+
 ---
 
 ## 📋 Requisitos
@@ -60,6 +62,8 @@ npm install --omit=optional --omit=peer
 ```
 
 > `--omit=optional` evita bajar el ffmpeg empaquetado (usaremos el de Termux) y `--omit=peer` evita `sharp`, que no tiene binarios para Android. El bot no lo necesita.
+>
+> El motor Baileys (y su dependencia `libsignal`) se descargan directo de GitHub, así que este paso necesita `git` (ya lo instalaste) e internet. Puede tardar uno o dos minutos.
 
 ### 6. Iniciar el bot
 
@@ -69,8 +73,8 @@ npm start
 
 La primera vez te preguntará cómo conectar:
 
-- Escribe **`code`** y luego tu número con código de país (ej. `584125877491`) para recibir un **código de 8 dígitos**. En WhatsApp del número del bot: **Dispositivos vinculados → Vincular un dispositivo → Vincular con número de teléfono** e introduce el código.
-- O presiona **Enter** para mostrar un **QR** y escanéalo desde WhatsApp.
+- Escribe **`code`** y luego tu número con código de país (ej. `584125877491`) para recibir un **código de 8 dígitos**. En WhatsApp del número del bot: **Dispositivos vinculados → Vincular un dispositivo → Vincular con número de teléfono** e introduce el código. El bot espera a que la conexión esté lista y reintenta solo si WhatsApp cierra el intento.
+- O presiona **Enter** para mostrar un **QR** y escanéalo desde WhatsApp. Además de mostrarse en la terminal, el QR se guarda como imagen en `sessions/qr.png` (útil en Termux para abrirlo desde el celular).
 
 Cuando veas `🐉 GOKU BOT ESTÁ EN LÍNEA`, ya puedes escribirle `.menu`.
 
@@ -186,6 +190,12 @@ Instala ffmpeg: `pkg install ffmpeg`. Si usas un ffmpeg en otra ruta: `FFMPEG_PA
 
 **El bot pide QR otra vez / sesión cerrada**
 Borra la sesión y vuelve a vincular: `rm -rf sessions` y `npm start`.
+
+**Error `Connection Closed` al pedir el código**
+Asegúrate de tener el Baileys de este repo (no lo cambies por el de npm): `rm -rf node_modules package-lock.json && npm install --omit=optional --omit=peer`. Si sigue, usa el método QR.
+
+**El QR no se ve bien en Termux**
+Abre la imagen guardada: `sessions/qr.png`, o amplía la letra con `Ctrl +` en el teclado de Termux.
 
 **Se desconecta cuando cierro Termux**
 Activa `termux-wake-lock`, usa `tmux` y quita la optimización de batería para Termux.

@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",
-    "@whiskeysockets/baileys": "^6.7.18",
+    "@whiskeysockets/baileys": "https://github.com/Andresv27728/baileys-beta/archive/983d16b5bb2f56d11eb7f996584182feffe7ec50.tar.gz",
     "chalk": "^5.4.1",
     "lodash": "^4.17.21",
     "lowdb": "^3.0.0",
@@ -32,7 +32,8 @@
     "syntax-error": "^1.4.0",
     "ws": "^8.18.0",
     "yargs": "^17.7.2",
-    "youtubei.js": "^18.3.0"
+    "youtubei.js": "^18.3.0",
+    "qrcode": "^1.5.4"
   },
   "optionalDependencies": {
     "ffmpeg-static": "^5.2.0"

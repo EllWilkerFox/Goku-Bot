@@ -17,6 +17,7 @@ import { Low, JSONFile } from 'lowdb'
 import lodash from 'lodash'
 import readline from 'readline'
 import qrcode from 'qrcode-terminal'
+import QRCode from 'qrcode'
 import { spawn } from 'child_process'
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url))
@@ -323,33 +324,80 @@ async function handleLogin() {
 
     if (typeof conn.requestPairingCode === 'function') {
       try {
-        if (conn.ws.readyState === ws.OPEN) {
-          console.log(chalk.yellow('🌀 Generando código de emparejamiento...'))
-          let code = await conn.requestPairingCode(phoneNumber)
-          code = code?.match(/.{1,4}/g)?.join('-') || code
-          console.log(chalk.bold.green('\n════════════════════════════════════'))
-          console.log(chalk.bold.yellow('   🔐 CÓDIGO DE EMPAREJAMIENTO:'))
-          console.log(chalk.bold.cyan(`      ${code}`))
-          console.log(chalk.bold.green('════════════════════════════════════\n'))
-        } else {
-          console.log(chalk.red('❌ La conexión no está abierta. Reinicia el bot e intenta otra vez.'))
-        }
+        console.log(chalk.yellow('🌀 Conectando con WhatsApp...'))
+        await waitSocketOpen(conn)
+        console.log(chalk.yellow('🌀 Generando código de emparejamiento...'))
+        let code = await requestPairing(conn, phoneNumber)
+        code = code?.match(/.{1,4}/g)?.join('-') || code
+        console.log(chalk.bold.green('\n════════════════════════════════════'))
+        console.log(chalk.bold.yellow('   🔐 CÓDIGO DE EMPAREJAMIENTO:'))
+        console.log(chalk.bold.cyan(`      ${code}`))
+        console.log(chalk.bold.green('════════════════════════════════════\n'))
       } catch (e) {
         console.log(chalk.red('❌ Error al pedir el código de emparejamiento:'), e.message || e)
+        console.log(chalk.yellow('💡 Reinicia el bot y elige QR si sigue fallando.'))
       }
     } else {
       console.log(chalk.red('❌ Tu versión de Baileys no soporta emparejamiento por código.'))
     }
   } else {
     console.log(chalk.yellow('🔳 Generando código QR, escanéalo desde WhatsApp...\n'))
-    conn.ev.on('connection.update', ({ qr }) => {
+    conn.ev.on('connection.update', async ({ qr }) => {
       if (qr) {
         console.log(chalk.green('📱 ESCANEA ESTE CÓDIGO QR:'))
         qrcode.generate(qr, { small: true })
+        try {
+          const qrFile = path.join(sessionsDir, 'qr.png')
+          await QRCode.toFile(qrFile, qr, { width: 600, margin: 2 })
+          console.log(chalk.gray(`🖼️ QR guardado en ${qrFile}`))
+        } catch {}
         console.log(chalk.yellow('\n⏳ Esperando escaneo...\n'))
       }
     })
   }
+}
+
+function isSocketOpen(conn) {
+  return Boolean(conn?.ws?.isOpen || conn?.ws?.readyState === ws.OPEN || conn?.ws?.socket)
+}
+
+function waitSocketOpen(conn, timeout = 30000) {
+  return new Promise((resolve) => {
+    if (isSocketOpen(conn)) return resolve(true)
+    let timer
+    const poll = setInterval(() => {
+      if (isSocketOpen(conn)) finish(true)
+    }, 400)
+    const listener = ({ connection }) => {
+      if (connection === 'open' || isSocketOpen(conn)) finish(true)
+      else if (connection === 'close') finish(false)
+    }
+    const finish = (opened) => {
+      clearInterval(poll)
+      clearTimeout(timer)
+      conn.ev.off('connection.update', listener)
+      resolve(opened)
+    }
+    timer = setTimeout(() => finish(isSocketOpen(conn)), timeout)
+    conn.ev.on('connection.update', listener)
+  })
+}
+
+async function requestPairing(conn, phoneNumber, attempts = 3) {
+  let lastError
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await conn.requestPairingCode(phoneNumber)
+    } catch (error) {
+      lastError = error
+      if (attempt < attempts) {
+        console.log(chalk.gray(`↻ Reintentando código (${attempt}/${attempts - 1})...`))
+        await new Promise((resolve) => setTimeout(resolve, 2500))
+        await waitSocketOpen(conn, 15000)
+      }
+    }
+  }
+  throw lastError
 }
 
 await handleLogin()
@@ -430,8 +478,12 @@ async function connectionUpdate(update) {
   const reason = new Boom(lastDisconnect?.error)?.output?.statusCode
 
   if (reason === 405) {
-    if (existsSync(path.join(sessionsDir, 'creds.json'))) unlinkSync(path.join(sessionsDir, 'creds.json'))
-    console.log(chalk.bold.redBright('⚠️ Conexión reemplazada, reiniciando...'))
+    if (conn.authState?.creds?.registered && existsSync(path.join(sessionsDir, 'creds.json'))) {
+      unlinkSync(path.join(sessionsDir, 'creds.json'))
+      console.log(chalk.bold.redBright('⚠️ Conexión reemplazada, sesión eliminada'))
+    } else {
+      console.log(chalk.bold.redBright('⚠️ WhatsApp rechazó la conexión (405), reintentando...'))
+    }
     process.send?.('reset')
   }
 
