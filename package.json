@@ -1,0 +1,40 @@
+{
+  "name": "goku-bot",
+  "version": "1.0.0",
+  "description": "Goku Bot - Bot de WhatsApp con temática Dragon Ball",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "node --expose-gc main.js",
+    "dev": "node main.js"
+  },
+  "keywords": [
+    "whatsapp",
+    "baileys",
+    "bot",
+    "goku",
+    "dragon-ball"
+  ],
+  "author": "Goku Bot",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@whiskeysockets/baileys": "^6.7.18",
+    "chalk": "^5.4.1",
+    "lodash": "^4.17.21",
+    "lowdb": "^3.0.0",
+    "node-cache": "^5.1.2",
+    "pino": "^9.6.0",
+    "qrcode-terminal": "^0.12.0",
+    "syntax-error": "^1.4.0",
+    "ws": "^8.18.0",
+    "yargs": "^17.7.2",
+    "youtubei.js": "^18.3.0"
+  },
+  "optionalDependencies": {
+    "ffmpeg-static": "^5.2.0"
+  }
+}

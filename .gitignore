@@ -1,0 +1,11 @@
+node_modules/
+sessions/*
+!sessions/.gitkeep
+JadiBots/*
+!JadiBots/.gitkeep
+tmp/*
+!tmp/.gitkeep
+database/*.txt
+database/*.log
+.env
+.DS_Store
