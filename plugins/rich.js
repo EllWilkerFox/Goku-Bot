@@ -5,11 +5,8 @@ import crypto from 'node:crypto'
 import * as WA from '@whiskeysockets/baileys'
 import { countSubbots } from '../lib/subbots.js'
 import { formatUptime } from '../lib/utils.js'
+import { getImage, getVideo, getAudio, getPdf } from '../lib/media.js'
 
-const IMG = (n) => `https://picsum.photos/800/600?random=${n}`
-const VIDEO = 'https://www.w3schools.com/html/mov_bbb.mp4'
-const PDF = 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf'
-const MP3 = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'
 const TICK = '```'
 
 const json = (o) => JSON.stringify(o)
@@ -43,6 +40,34 @@ async function relay(ctx, content) {
   })
   await ctx.sock.relayMessage(ctx.chat, msg.message, { messageId: msg.key.id })
   return msg
+}
+
+/** Envia un mensaje con medios; si WhatsApp rechaza la subida, reintenta una vez. */
+async function sendMedia(ctx, content) {
+  try {
+    return await ctx.reply(content)
+  } catch (e) {
+    if (!/upload failed|Media upload failed/i.test(e?.message ?? '')) throw e
+    await ctx.sock.refreshMediaConn?.(true)
+    await new Promise((r) => setTimeout(r, 1500))
+    return ctx.reply(content)
+  }
+}
+
+/**
+ * Mensaje interactivo en el formato que entiende este fork:
+ * `title` es el texto del cuerpo, `header` el titulo, `footer` el pie y
+ * `buttons` la lista de botones (quick_reply, single_select, cta_*).
+ */
+function interactive(ctx, { header, title, buttons }) {
+  return ctx.reply({
+    interactiveMessage: {
+      title,
+      header,
+      footer: ctx.config.menu.footer,
+      buttons,
+    },
+  })
 }
 
 const STYLES = [
@@ -90,7 +115,12 @@ const STYLES = [
     desc: 'Foto con caption.',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({ image: { url: IMG(1) }, caption: `🖼️ Imagen enviada por *${v.bot}* a pedido de *${v.user}*.` })
+      const img = await getImage(1)
+      await sendMedia(ctx, {
+        image: img.buffer,
+        mimetype: img.mimetype,
+        caption: `🖼️ Imagen enviada por *${v.bot}* a pedido de *${v.user}*.`,
+      })
     },
   },
   {
@@ -100,7 +130,12 @@ const STYLES = [
     desc: 'Video con caption y mimetype.',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({ video: { url: VIDEO }, mimetype: 'video/mp4', caption: `🎬 Video de *${v.bot}* · pedido por *${v.user}*` })
+      const video = await getVideo()
+      await sendMedia(ctx, {
+        video: video.buffer,
+        mimetype: video.mimetype,
+        caption: `🎬 Video de *${v.bot}* · pedido por *${v.user}*`,
+      })
     },
   },
   {
@@ -110,9 +145,10 @@ const STYLES = [
     desc: 'PDF con nombre de archivo.',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({
-        document: { url: PDF },
-        mimetype: 'application/pdf',
+      const pdf = await getPdf()
+      await sendMedia(ctx, {
+        document: pdf.buffer,
+        mimetype: pdf.mimetype,
         fileName: `${v.bot}-demo.pdf`,
         caption: `📄 Documento de ejemplo de *${v.bot}*`,
       })
@@ -125,7 +161,8 @@ const STYLES = [
     desc: 'Audio normal (no nota de voz).',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({ audio: { url: MP3 }, mimetype: 'audio/mpeg', ptt: false, caption: '' })
+      const audio = await getAudio()
+      await sendMedia(ctx, { audio: audio.buffer, mimetype: audio.mimetype, ptt: false })
       await ctx.reply(`🔊 Audio de ejemplo de *${v.bot}*`)
     },
   },
@@ -180,19 +217,14 @@ const STYLES = [
     desc: 'Tres botones que ejecutan comandos.',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({
-        interactiveMessage: {
-          header: { title: v.bot, subtitle: 'Botones quick_reply' },
-          body: { text: `Elige una opcion, *${v.user}*:` },
-          footer: { text: ctx.config.menu.footer },
-          nativeFlowMessage: {
-            buttons: [
-              { name: 'quick_reply', buttonParamsJson: json({ display_text: '📋 Menu', id: `${v.prefix}menu` }) },
-              { name: 'quick_reply', buttonParamsJson: json({ display_text: '🏓 Ping', id: `${v.prefix}ping` }) },
-              { name: 'quick_reply', buttonParamsJson: json({ display_text: '🤖 Bots', id: `${v.prefix}bots` }) },
-            ],
-          },
-        },
+      await interactive(ctx, {
+        header: 'Botones quick_reply',
+        title: `Elige una opcion, *${v.user}*:`,
+        buttons: [
+          { name: 'quick_reply', buttonParamsJson: json({ display_text: '📋 Menu', id: `${v.prefix}menu` }) },
+          { name: 'quick_reply', buttonParamsJson: json({ display_text: '🏓 Ping', id: `${v.prefix}ping` }) },
+          { name: 'quick_reply', buttonParamsJson: json({ display_text: '🤖 Bots', id: `${v.prefix}bots` }) },
+        ],
       })
     },
   },
@@ -203,38 +235,33 @@ const STYLES = [
     desc: 'Desplegable con secciones y filas.',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({
-        interactiveMessage: {
-          header: { title: v.bot, subtitle: 'Lista de comandos' },
-          body: { text: `📋 Abre el menu, *${v.user}*.` },
-          footer: { text: ctx.config.menu.footer },
-          nativeFlowMessage: {
-            buttons: [
-              {
-                name: 'single_select',
-                buttonParamsJson: json({
-                  title: '📂 Abrir menu',
-                  sections: [
-                    {
-                      title: '🎮 General',
-                      rows: [
-                        { title: 'menu', description: 'Todos los comandos', id: `${v.prefix}menu` },
-                        { title: 'ping', description: 'Latencia del bot', id: `${v.prefix}ping` },
-                      ],
-                    },
-                    {
-                      title: '🛠️ Sistema',
-                      rows: [
-                        { title: 'bots', description: 'Subbots activos', id: `${v.prefix}bots` },
-                        { title: 'rich', description: 'Este catalogo', id: `${v.prefix}rich` },
-                      ],
-                    },
+      await interactive(ctx, {
+        header: 'Lista de comandos',
+        title: `📋 Abre el menu, *${v.user}*.`,
+        buttons: [
+          {
+            name: 'single_select',
+            buttonParamsJson: json({
+              title: '📂 Abrir menu',
+              sections: [
+                {
+                  title: '🎮 General',
+                  rows: [
+                    { title: 'menu', description: 'Todos los comandos', id: `${v.prefix}menu` },
+                    { title: 'ping', description: 'Latencia del bot', id: `${v.prefix}ping` },
                   ],
-                }),
-              },
-            ],
+                },
+                {
+                  title: '🛠️ Sistema',
+                  rows: [
+                    { title: 'bots', description: 'Subbots activos', id: `${v.prefix}bots` },
+                    { title: 'rich', description: 'Este catalogo', id: `${v.prefix}rich` },
+                  ],
+                },
+              ],
+            }),
           },
-        },
+        ],
       })
     },
   },
@@ -245,18 +272,13 @@ const STYLES = [
     desc: 'Copia un texto al portapapeles.',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({
-        interactiveMessage: {
-          header: { title: v.bot, subtitle: 'cta_copy' },
-          body: { text: `📋 Toca para copiar el comando de *${v.bot}*.` },
-          footer: { text: ctx.config.menu.footer },
-          nativeFlowMessage: {
-            buttons: [
-              { name: 'cta_copy', buttonParamsJson: json({ display_text: '📋 Copiar comando', copy_code: `${v.prefix}rich 12` }) },
-              { name: 'cta_copy', buttonParamsJson: json({ display_text: '📋 Copiar repo', copy_code: 'https://github.com/EllWilkerFox/Goku-Bot' }) },
-            ],
-          },
-        },
+      await interactive(ctx, {
+        header: 'Boton copiar (cta_copy)',
+        title: `📋 Toca para copiar el comando de *${v.bot}*.`,
+        buttons: [
+          { name: 'cta_copy', buttonParamsJson: json({ display_text: '📋 Copiar comando', copy_code: `${v.prefix}rich 12` }) },
+          { name: 'cta_copy', buttonParamsJson: json({ display_text: '📋 Copiar repo', copy_code: 'https://github.com/EllWilkerFox/Goku-Bot' }) },
+        ],
       })
     },
   },
@@ -268,15 +290,10 @@ const STYLES = [
     async run(ctx) {
       const v = vars(ctx)
       const phone = String(ctx.config.owners[0] ?? '573000000000')
-      await ctx.reply({
-        interactiveMessage: {
-          header: { title: v.bot, subtitle: 'cta_call' },
-          body: { text: `📞 Toca el boton para llamar al dueno de *${v.bot}*.` },
-          footer: { text: ctx.config.menu.footer },
-          nativeFlowMessage: {
-            buttons: [{ name: 'cta_call', buttonParamsJson: json({ display_text: '📞 Llamar', phone_number: `+${phone}` }) }],
-          },
-        },
+      await interactive(ctx, {
+        header: 'Boton llamar (cta_call)',
+        title: `📞 Toca el boton para llamar al dueno de *${v.bot}*.`,
+        buttons: [{ name: 'cta_call', buttonParamsJson: json({ display_text: '📞 Llamar', phone_number: `+${phone}` }) }],
       })
     },
   },
@@ -287,18 +304,13 @@ const STYLES = [
     desc: 'Abre un enlace en el navegador.',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({
-        interactiveMessage: {
-          header: { title: v.bot, subtitle: 'cta_url' },
-          body: { text: `🔗 Enlaces de *${v.bot}*, enviados a *${v.user}*.` },
-          footer: { text: ctx.config.menu.footer },
-          nativeFlowMessage: {
-            buttons: [
-              { name: 'cta_url', buttonParamsJson: json({ display_text: '🌐 GitHub', url: 'https://github.com/EllWilkerFox/Goku-Bot' }) },
-              { name: 'cta_url', buttonParamsJson: json({ display_text: '📱 WhatsApp', url: 'https://whatsapp.com' }) },
-            ],
-          },
-        },
+      await interactive(ctx, {
+        header: 'Boton URL (cta_url)',
+        title: `🔗 Enlaces de *${v.bot}*, enviados a *${v.user}*.`,
+        buttons: [
+          { name: 'cta_url', buttonParamsJson: json({ display_text: '🌐 GitHub', url: 'https://github.com/EllWilkerFox/Goku-Bot' }) },
+          { name: 'cta_url', buttonParamsJson: json({ display_text: '📱 WhatsApp', url: 'https://whatsapp.com' }) },
+        ],
       })
     },
   },
@@ -311,6 +323,7 @@ const STYLES = [
     desc: 'Tarjeta de producto del catalogo.',
     async run(ctx) {
       const v = vars(ctx)
+      const img = await getImage(6)
       await ctx.reply({
         product: {
           title: `${v.bot} Premium`,
@@ -322,7 +335,7 @@ const STYLES = [
           currencyCode: 'USD',
           body: `🔥 Pedido por *${v.user}*`,
           footer: ctx.config.menu.footer,
-          productImage: { url: IMG(6) },
+          productImage: img.buffer,
         },
       })
     },
@@ -380,8 +393,9 @@ const STYLES = [
       const carousel = new Carousel(ctx.sock)
       carousel.setTitle(`🎠 ${v.bot}`)
       for (let i = 1; i <= 3; i++) {
+        const img = await getImage(20 + i)
         carousel.card((card) => {
-          card.image(IMG(20 + i))
+          card.image(img.buffer)
           card.title(`Tarjeta ${i}`)
           card.text(`Carrusel de *${v.bot}*\nPedido por *${v.user}*`)
           card.button('👍 Like', `like_${i}`)
@@ -397,7 +411,8 @@ const STYLES = [
     desc: 'Video circular de una sola vez.',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({ video: { url: VIDEO }, ptv: true, mimetype: 'video/mp4' })
+      const video = await getVideo()
+      await sendMedia(ctx, { video: video.buffer, ptv: true, mimetype: video.mimetype })
       await ctx.reply(`⭕ Video nota de *${v.bot}*`)
     },
   },
@@ -436,7 +451,13 @@ const STYLES = [
     desc: 'Imagen que se abre una sola vez.',
     async run(ctx) {
       const v = vars(ctx)
-      await ctx.reply({ image: { url: IMG(3) }, caption: `👁️ Solo una vez, de *${v.bot}*`, viewOnce: true })
+      const img = await getImage(3)
+      await sendMedia(ctx, {
+        image: img.buffer,
+        mimetype: img.mimetype,
+        caption: `👁️ Solo una vez, de *${v.bot}*`,
+        viewOnce: true,
+      })
     },
   },
   {
@@ -490,7 +511,7 @@ const STYLES = [
       if (typeof generate !== 'function') throw new Error('Tu Baileys no exporta generateWAMessage')
       const upload = ctx.sock.waUploadToServer
       const userJid = WA.jidNormalizedUser?.(ctx.sock.user?.id ?? jid) ?? jid
-      const images = [IMG(31), IMG(32), IMG(33)]
+      const images = [await getImage(31), await getImage(32), await getImage(33)]
       const opener = WA.generateWAMessageFromContent(
         jid,
         {
@@ -500,8 +521,12 @@ const STYLES = [
         { userJid, quoted: ctx.m, upload },
       )
       await ctx.sock.relayMessage(jid, opener.message, { messageId: opener.key.id })
-      for (const [i, url] of images.entries()) {
-        const child = await generate(jid, { image: { url }, caption: `📸 *${v.bot}* ${i + 1}/${images.length}` }, { upload })
+      for (const [i, img] of images.entries()) {
+        const child = await generate(
+          jid,
+          { image: img.buffer, mimetype: img.mimetype, caption: `📸 *${v.bot}* ${i + 1}/${images.length}` },
+          { upload },
+        )
         child.message.messageContextInfo = {
           messageSecret: crypto.randomBytes(32),
           messageAssociation: { associationType: 1, parentMessageKey: opener.key },
@@ -522,7 +547,8 @@ const STYLES = [
       if (typeof generate !== 'function') throw new Error('Tu Baileys no exporta generateWAMessage')
       const upload = ctx.sock.waUploadToServer
       const userJid = WA.jidNormalizedUser?.(ctx.sock.user?.id ?? jid) ?? jid
-      const videos = [VIDEO, VIDEO]
+      const video = await getVideo()
+      const videos = [video, video]
       const opener = WA.generateWAMessageFromContent(
         jid,
         {
@@ -532,8 +558,12 @@ const STYLES = [
         { userJid, quoted: ctx.m, upload },
       )
       await ctx.sock.relayMessage(jid, opener.message, { messageId: opener.key.id })
-      for (const [i, url] of videos.entries()) {
-        const child = await generate(jid, { video: { url }, mimetype: 'video/mp4', caption: `🎬 *${v.bot}* ${i + 1}/${videos.length}` }, { upload })
+      for (const [i, vid] of videos.entries()) {
+        const child = await generate(
+          jid,
+          { video: vid.buffer, mimetype: vid.mimetype, caption: `🎬 *${v.bot}* ${i + 1}/${videos.length}` },
+          { upload },
+        )
         child.message.messageContextInfo = {
           messageSecret: crypto.randomBytes(32),
           messageAssociation: { associationType: 1, parentMessageKey: opener.key },
@@ -572,8 +602,9 @@ const STYLES = [
       const v = vars(ctx)
       const prepare = WA.prepareWAMessageMedia
       if (typeof prepare !== 'function') throw new Error('Tu Baileys no exporta prepareWAMessageMedia')
+      const pdf = await getPdf()
       const media = await prepare(
-        { document: { url: PDF }, mimetype: 'application/pdf', fileName: `${v.bot}.pdf` },
+        { document: pdf.buffer, mimetype: pdf.mimetype, fileName: `${v.bot}.pdf` },
         { upload: ctx.sock.waUploadToServer },
       )
       await relay(ctx, {
@@ -644,7 +675,7 @@ const STYLES = [
       const ORich = need('ORich')
       const rich = new ORich(ctx.sock)
       rich.addText(`✨ *ORich* — alias de AIRich\nEnviado por *${v.bot}* a *${v.user}*.`)
-      rich.addImage(IMG(4))
+      rich.addImage((await getImage(4)).buffer)
       rich.addSource([{ sourceTitle: 'Goku-Bot', sourceQuery: 'https://github.com/EllWilkerFox/Goku-Bot' }])
       rich.addSuggest(['Mas info', 'Cancelar'])
       await rich.send(ctx.chat)
@@ -707,7 +738,10 @@ export default {
     try {
       await style.run(ctx)
     } catch (e) {
-      await ctx.reply(`❌ El estilo *${style.id}. ${style.name}* fallo:\n${e.message}`)
+      const hint = /Media upload failed/i.test(e?.message ?? '')
+        ? '\n\nWhatsApp rechazo la subida del archivo. Revisa la conexion del servidor a mmg.whatsapp.net (puerto 443) y vuelve a intentar.'
+        : ''
+      await ctx.reply(`❌ El estilo *${style.id}. ${style.name}* fallo:\n${e.message}${hint}`)
     }
   },
 }
