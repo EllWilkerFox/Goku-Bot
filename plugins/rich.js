@@ -739,7 +739,7 @@ export default {
       await style.run(ctx)
     } catch (e) {
       const hint = /Media upload failed/i.test(e?.message ?? '')
-        ? '\n\nWhatsApp rechazo la subida del archivo. Revisa la conexion del servidor a mmg.whatsapp.net (puerto 443) y vuelve a intentar.'
+        ? '\n\nWhatsApp no pudo subir el archivo. Si pasa en TODOS los estilos con medios, falta el paquete *axios*: ejecuta *npm install* y reinicia. Si no, revisa la salida del servidor a mmg.whatsapp.net (puerto 443).'
         : ''
       await ctx.reply(`❌ El estilo *${style.id}. ${style.name}* fallo:\n${e.message}${hint}`)
     }

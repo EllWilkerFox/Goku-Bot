@@ -26,6 +26,19 @@ async function promptPhone() {
   }
 }
 
+/**
+ * Baileys sube los medios con axios, pero su paquete no lo declara.
+ * Sin esa dependencia cualquier medio falla con "Media upload failed on all hosts".
+ */
+async function checkMediaDeps() {
+  try {
+    await import('axios')
+  } catch {
+    console.log('⚠️  Falta el paquete axios (Baileys lo usa para subir imagenes, videos y documentos).')
+    console.log('    Ejecuta:  npm install    y vuelve a iniciar el bot.')
+  }
+}
+
 /** Al encender: si ya hay sesion vinculada no pregunta nada */
 async function phoneForBoot() {
   const { sessionDir } = config.mainBot
@@ -36,6 +49,7 @@ async function phoneForBoot() {
 
 async function main() {
   await loadPlugins()
+  await checkMediaDeps()
 
   const bot = createConnection({
     id: 'main',

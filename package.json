@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@whiskeysockets/baileys": "git@github.com:Andresv27728/baileys-beta.git",
+    "axios": "^1.7.7",
     "pino": "^9.6.0",
     "qrcode-terminal": "^0.12.0"
   }
