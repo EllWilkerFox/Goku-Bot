@@ -12,7 +12,7 @@ export default {
   // Si WhatsApp te identifica con LID, puedes poner tambien ese numero.
   owners: [
     '584125877491',
-    '195941541883904',
+    '59163069329',
     '59163069329',
     '584125877491',
     '584125877491',
