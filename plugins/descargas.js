@@ -1,12 +1,12 @@
 // Plugin "Descargas": comandos de descarga con la API de YOSOYYO.
 //   .play <texto | url>   -> audio de YouTube (mp3)
-//   .shorts <url>         -> video de YouTube Shorts
 //   .ig <url>             -> foto o video de Instagram
 //   .fb <url>             -> video de Facebook
-//   .mf <url>             -> archivo de MediaFire
+//   .mf <url>             -> archivo de MediaFire (scraper propio)
 //   .spotify <url>        -> audio de Spotify
 //   .descargas            -> lista de comandos
 import { apiGet, downloadMedia, downloadFirst } from '../lib/yosoyyo.js'
+import { downloadMediafire, esMediafire } from '../lib/mediafire.js'
 
 const MB = 1024 * 1024
 const LIMITE = { audio: 32 * MB, video: 64 * MB, imagen: 10 * MB, archivo: 100 * MB }
@@ -101,7 +101,7 @@ async function youtubeAudio(ctx, entrada) {
 
 export default {
   name: 'descargas',
-  commands: ['play', 'mp3', 'shorts', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
+  commands: ['play', 'mp3', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
   category: 'download',
   description: 'Descarga audio y video de YouTube, Instagram, Facebook, MediaFire y Spotify',
 
@@ -113,7 +113,6 @@ export default {
         '📥 *Comandos de descarga*',
         '',
         `*${ctx.prefix}play <texto o link>* — audio de YouTube`,
-        `*${ctx.prefix}shorts <link>* — video de YouTube Shorts`,
         `*${ctx.prefix}ig <link>* — foto o video de Instagram`,
         `*${ctx.prefix}fb <link>* — video de Facebook`,
         `*${ctx.prefix}mf <link>* — archivo de MediaFire`,
@@ -127,14 +126,6 @@ export default {
 
     try {
       if (command === 'play' || command === 'mp3') return await youtubeAudio(ctx, text)
-
-      if (command === 'shorts') {
-        if (!isUrl(text)) throw new Error('Manda un enlace de YouTube Shorts.')
-        const info = await apiGet('/api/ytshorts', { url: text })
-        if (!info?.downloadUrl) throw new Error('La API no devolvio el video del Short.')
-        const media = await downloadMedia(info.downloadUrl, { maxBytes: LIMITE.video })
-        return await enviarVideo(ctx, media, `🎬 *${info.title ?? 'YouTube Short'}*`)
-      }
 
       if (command === 'ig' || command === 'instagram') {
         if (!isUrl(text)) throw new Error('Manda un enlace de Instagram.')
@@ -166,18 +157,14 @@ export default {
         return await enviarVideo(ctx, media, `🎬 *${info.title ?? 'Facebook'}*`)
       }
 
-      if (command === 'mf' || command === 'mediafire') {
-        if (!isUrl(text)) throw new Error('Manda un enlace de MediaFire.')
-        const info = await apiGet('/api/mediafire', { url: text })
-        if (!info?.downloadLink) throw new Error('No se encontro el archivo en MediaFire.')
-        const media = await downloadMedia(info.downloadLink, { maxBytes: LIMITE.archivo })
+            if (command === 'mf' || command === 'mediafire') {
+        if (!esMediafire(text)) throw new Error('Manda un enlace de MediaFire.')
+        const archivo = await downloadMediafire(text)
         return await reply({
-          document: media.buffer,
-          mimetype: info.mimeType || media.mimetype,
-          fileName: info.fileName || nombreArchivo('mediafire', info.fileExtension || 'bin'),
-          caption: [`📦 *${info.fileName ?? 'Archivo'}*`, info.sizeText ? `💾 ${info.sizeText}` : '']
-            .filter(Boolean)
-            .join('\n'),
+          document: archivo.buffer,
+          mimetype: archivo.mimetype,
+          fileName: archivo.fileName,
+          caption: [`📦 *${archivo.fileName}*`, archivo.sizeText ? `💾 ${archivo.sizeText}` : ''].filter(Boolean).join('\n'),
         })
       }
 
