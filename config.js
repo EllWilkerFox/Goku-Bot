@@ -17,9 +17,12 @@ export default {
 
   // -- Menu ---------------------------------------------------
   menu: {
-    // URLs o rutas locales (ej. './media/menu.jpg'). Se usa una al azar.
+    // Link (URL) o ruta local del medio del menu (ej. './media/menu.mp4').
+    // Se usa uno al azar. Acepta imagen o video: manda la extension.
+    //   imagen -> .jpg .jpeg .png .webp .gif
+    //   video  -> .mp4 .mov .webm .mkv .3gp
     // Dejalo vacio [] para enviar el menu solo en texto.
-    images: ['https://picsum.photos/800/500'],
+    media: ['https://picsum.photos/800/500'],
     footer: '(c) Mi Bot',
   },
 
