@@ -307,14 +307,18 @@ export default {
       if (command === 'fb' || command === 'facebook') {
         if (!isUrl(text)) throw new Error('Manda un enlace de Facebook.')
         const info = await apiGet('/api/facebook', { url: text })
-        const enlaces = [info?.links?.HD, info?.links?.SD].filter(Boolean)
+        // El endpoint devuelve { title, media: { video_hd, video_sd } }
+        const enlaces = [info?.media?.video_hd, info?.media?.video_sd].filter(
+          (u) => u && u !== 'null',
+        )
         if (!enlaces.length) throw new Error('No se encontro video en ese enlace.')
+
+        // A veces el titulo viene vacio o como "Sin titulo"
+        const titulo = String(info?.title ?? info?.info?.title ?? '').trim()
+        const caption = `🎬 *${/^(sin t[ií]tulo|)$/i.test(titulo) ? 'Facebook' : titulo}*`
+
         const media = await downloadFirst(enlaces, { maxBytes: LIMITE.video })
-        return await ctx.reply({
-          video: media.buffer,
-          mimetype: media.mimetype.startsWith('video/') ? media.mimetype : 'video/mp4',
-          caption: `🎬 *${info.title ?? 'Facebook'}*`,
-        })
+        return await enviarVideoOAchivo(ctx, media, { titulo: caption.replace(/^🎬 \*|\*$/g, ''), caption })
       }
 
       if (command === 'mf' || command === 'mediafire') {
