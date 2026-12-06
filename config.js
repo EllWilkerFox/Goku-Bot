@@ -10,7 +10,7 @@ export default {
 
   // Duenos: numero con codigo de pais, sin "+" ni espacios.
   // Si WhatsApp te identifica con LID, puedes poner tambien ese numero.
-  owners: ['573000000000'],
+  owners: ['584125877491'],
 
   // Si es true, el bot tambien responde a mensajes enviados desde su propia cuenta
   respondToSelf: false,
