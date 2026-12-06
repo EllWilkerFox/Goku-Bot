@@ -1,4 +1,4 @@
-// Plugin "Restart": reinicia el bot completo (bot principal y subbots).
+// Plugin "Restart": reinicia el bot completo (bot principal y subbotts).
 //   .restart -> cierra todo y vuelve a arrancar
 import { spawn } from 'node:child_process'
 import path from 'node:path'
