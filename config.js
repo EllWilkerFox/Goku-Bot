@@ -3,7 +3,7 @@
 // -------------------------------------------------------------
 export default {
   // -- Identidad ----------------------------------------------
-  botName: 'Mi Bot',
+  botName: '🐉 Goku Bot 🐉',
 
   // Prefijos aceptados (el primero que coincida con el inicio del mensaje)
   prefixes: ['.', '!', '#', '/'],
