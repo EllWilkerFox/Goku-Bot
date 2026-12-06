@@ -23,7 +23,7 @@ export default {
     //   video  -> .mp4 .mov .webm .mkv .3gp
     // Dejalo vacio [] para enviar el menu solo en texto.
     media: ['https://picsum.photos/800/500'],
-    footer: '(c) Mi Bot',
+    footer: '(c) 🐉 Goku Bot 🐉',
   },
 
   // -- Bot principal ------------------------------------------
