@@ -1,0 +1,67 @@
+// index.js - arranque: plugins -> bot principal -> subbots guardados.
+import fs from 'node:fs'
+import readline from 'node:readline/promises'
+import config from './config.js'
+import { createConnection, log } from './lib/connection.js'
+import { loadPlugins } from './lib/plugins.js'
+import { restoreSubbots, stopAllSubbots } from './lib/subbots.js'
+import { isLinked, onlyDigits } from './lib/utils.js'
+import { handler } from './handler.js'
+
+process.on('unhandledRejection', (e) => console.log('[unhandledRejection]', e))
+process.on('uncaughtException', (e) => console.log('[uncaughtException]', e))
+
+/** Pregunta el numero por consola hasta que sea valido */
+async function promptPhone() {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    while (true) {
+      const n = onlyDigits(await rl.question('Numero del bot (con codigo de pais, sin +): '))
+      if (n.length >= 8 && n.length <= 15) return n
+      console.log('Numero invalido. Ejemplo: 573001234567')
+    }
+  } finally {
+    rl.close()
+  }
+}
+
+/** Al encender: si ya hay sesion vinculada no pregunta nada */
+async function phoneForBoot() {
+  const { sessionDir } = config.mainBot
+  if (isLinked(sessionDir)) return ''
+  fs.rmSync(sessionDir, { recursive: true, force: true }) // vinculacion a medias -> empezar de cero
+  return promptPhone()
+}
+
+async function main() {
+  await loadPlugins()
+
+  const bot = createConnection({
+    id: 'main',
+    sessionDir: config.mainBot.sessionDir,
+    isSubbot: false,
+    loginMethod: 'code',
+    phoneNumber: await phoneForBoot(),
+    askPhone: promptPhone,
+    onMessage: handler,
+    onClosed: (reason) => log('main', `Bot principal detenido: ${reason}`),
+  })
+  await bot.start()
+
+  // Los subbots guardados arrancan en paralelo, sin esperar al principal
+  restoreSubbots().catch((e) => log('subbots', 'Error al restaurar:', e.message))
+
+  const shutdown = () => {
+    log('main', 'Cerrando...')
+    stopAllSubbots() // conserva sesiones
+    bot.stop('shutdown')
+    setTimeout(() => process.exit(0), 500)
+  }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
+}
+
+main().catch((e) => {
+  console.error('Error fatal al iniciar:', e)
+  process.exit(1)
+})

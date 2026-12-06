@@ -1,0 +1,62 @@
+// -------------------------------------------------------------
+//  config.js - todo lo configurable del bot vive aqui
+// -------------------------------------------------------------
+export default {
+  // -- Identidad ----------------------------------------------
+  botName: 'Mi Bot',
+
+  // Prefijos aceptados (el primero que coincida con el inicio del mensaje)
+  prefixes: ['.', '!', '#', '/'],
+
+  // Duenos: numero con codigo de pais, sin "+" ni espacios.
+  // Si WhatsApp te identifica con LID, puedes poner tambien ese numero.
+  owners: ['573000000000'],
+
+  // Si es true, el bot tambien responde a mensajes enviados desde su propia cuenta
+  respondToSelf: false,
+
+  // -- Menu ---------------------------------------------------
+  menu: {
+    // URLs o rutas locales (ej. './media/menu.jpg'). Se usa una al azar.
+    // Dejalo vacio [] para enviar el menu solo en texto.
+    images: ['https://picsum.photos/800/500'],
+    footer: '(c) Mi Bot',
+  },
+
+  // -- Bot principal ------------------------------------------
+  // Siempre inicia con codigo de vinculacion (pairing code).
+  // Si no hay sesion guardada, al encender te pregunta el numero en la consola.
+  mainBot: {
+    sessionDir: 'sessions/main',
+  },
+
+  // -- Subbots ------------------------------------------------
+  subbots: {
+    enabled: true,
+    sessionsDir: 'sessions/subbots',
+    max: 20,                              // maximo de subbots simultaneos
+    pairingTimeoutMs: 120_000,            // tiempo para ingresar el codigo antes de cancelar
+    allowSubbotsToCreateSubbots: false,   // false = .code solo funciona en el bot principal
+    restoreOnStart: true,                 // reconectar subbots guardados al arrancar
+    restoreDelayMs: 1500,                 // pausa entre cada subbot restaurado
+  },
+
+  // -- Reconexion ---------------------------------------------
+  reconnect: {
+    baseDelayMs: 2000,    // 2s, 4s, 8s... (backoff exponencial)
+    maxDelayMs: 30_000,
+    maxAttempts: { main: 0, subbot: 12 },   // 0 = infinitos
+  },
+
+  // -- Varios -------------------------------------------------
+  browser: 'Chrome',          // nombre del navegador que ve WhatsApp en "Dispositivos vinculados"
+  hotReloadPlugins: true,     // recarga plugins al guardar el archivo
+
+  messages: {
+    error: 'Ocurrio un error ejecutando el comando.',
+    ownerOnly: 'Solo el dueno puede usar este comando.',
+    groupOnly: 'Este comando solo funciona en grupos.',
+    privateOnly: 'Este comando solo funciona en chat privado.',
+    mainOnly: 'Este comando solo esta disponible en el bot principal.',
+  },
+}
