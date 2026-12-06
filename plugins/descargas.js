@@ -163,6 +163,30 @@ function ordenarEnlaces(info, tipo) {
   return lista.sort((a, b) => pesoFormato(a) - pesoFormato(b) || pesoFuente(a) - pesoFuente(b))
 }
 
+/**
+ * Saca cancion y artista del embed publico de Spotify, que viene con
+ * <title>Cancion - Artista | Spotify</title>. Sirve de respaldo cuando la API
+ * devuelve dl:null.
+ */
+async function datosSpotifyEmbed(url) {
+  const id = String(url).match(/track\/([A-Za-z0-9]+)/)?.[1]
+  if (!id) return null
+  try {
+    const res = await fetch(`https://open.spotify.com/embed/track/${id}`, {
+      headers: { 'user-agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(20_000),
+    })
+    if (!res.ok) return null
+    const html = await res.text()
+    const titulo = html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1] ?? ''
+    const [cancion, artista] = titulo.replace(/\|\s*Spotify\s*$/i, '').split(' - ').map((s) => s.trim())
+    if (!cancion || /page not found/i.test(cancion)) return null
+    return { cancion, artista: artista ?? '' }
+  } catch {
+    return null
+  }
+}
+
 const claveScraper = (scraper) => `scraper:${scraper || 'auto'}`
 
 /**
@@ -286,7 +310,13 @@ export default {
       if (command === 'ig' || command === 'instagram') {
         if (!isUrl(text)) throw new Error('Manda un enlace de Instagram.')
         const info = await apiGet('/api/instagram', { url: text })
-        const items = (info?.media ?? []).filter((m) => m?.url)
+        // La API devuelve { title, username, media: [{ type, url }] }
+        const items = (info?.media ?? info?.items ?? [])
+          .map((m) => ({
+            tipo: m?.type === 'video' ? 'video' : 'imagen',
+            url: m?.url || m?.download || m?.src,
+          }))
+          .filter((m) => m.url)
         if (!items.length) throw new Error('No se encontro contenido en ese enlace.')
         const caption = ['📸 *Instagram*', info.username ? `👤 ${info.username}` : '', info.title ?? '']
           .filter(Boolean)
@@ -294,7 +324,7 @@ export default {
 
         let enviados = 0
         for (const item of items.slice(0, 4)) {
-          const esVideo = item.type === 'video'
+          const esVideo = item.tipo === 'video'
           const media = await downloadMedia(item.url, { maxBytes: esVideo ? LIMITE.video : LIMITE.imagen })
           if (esVideo) await ctx.reply({ video: media.buffer, mimetype: 'video/mp4', caption })
           else await ctx.reply({ image: media.buffer, mimetype: media.mimetype, caption })
@@ -307,10 +337,14 @@ export default {
       if (command === 'fb' || command === 'facebook') {
         if (!isUrl(text)) throw new Error('Manda un enlace de Facebook.')
         const info = await apiGet('/api/facebook', { url: text })
-        // El endpoint devuelve { title, media: { video_hd, video_sd } }
-        const enlaces = [info?.media?.video_hd, info?.media?.video_sd].filter(
-          (u) => u && u !== 'null',
-        )
+        // El endpoint real devuelve { title, media: { video_hd, video_sd } }; la
+        // documentacion habla de links.HD/SD, asi que se aceptan los dos formatos.
+        const enlaces = [
+          info?.links?.HD,
+          info?.media?.video_hd,
+          info?.links?.SD,
+          info?.media?.video_sd,
+        ].filter((u) => u && u !== 'null')
         if (!enlaces.length) throw new Error('No se encontro video en ese enlace.')
 
         // A veces el titulo viene vacio o como "Sin titulo"
@@ -336,13 +370,30 @@ export default {
 
       if (command === 'spotify') {
         if (!isUrl(text)) throw new Error('Manda un enlace de Spotify.')
-        const info = await apiGet('/api/spotifydl', { url: text })
-        if (!info?.dl) throw new Error('La API no pudo descargar ese track de Spotify.')
-        const media = await downloadMedia(info.dl, { maxBytes: LIMITE.audio })
-        await enviarAudio(ctx, media, info.title ?? 'spotify')
-        return await ctx.reply(
-          [`🎧 *${info.title ?? 'Spotify'}*`, info.author ? `👤 ${info.author}` : ''].filter(Boolean).join('\n'),
-        )
+
+        let info = null
+        try {
+          info = await apiGet('/api/spotifydl', { url: text })
+        } catch {
+          // La API puede fallar; se intenta el respaldo de abajo
+        }
+
+        if (info?.dl) {
+          const media = await downloadMedia(info.dl, { maxBytes: LIMITE.audio })
+          await enviarAudio(ctx, media, info.title ?? 'spotify')
+          return await ctx.reply(
+            [`🎧 *${info.title ?? 'Spotify'}*`, info.author ? `👤 ${info.author}` : '']
+              .filter(Boolean)
+              .join('\n'),
+          )
+        }
+
+        // Respaldo: /api/spotifydl devuelve dl:null casi siempre, asi que se saca
+        // el nombre de la cancion del embed de Spotify y se baja de YouTube.
+        const track = await datosSpotifyEmbed(text)
+        if (track) return await youtube(ctx, [track.cancion, track.artista].filter(Boolean).join(' '), 'audio')
+
+        throw new Error('La API no pudo descargar ese track de Spotify.')
       }
     } catch (e) {
       return reply(`❌ No se pudo descargar.\n${e.message}`)

@@ -73,9 +73,10 @@ export default {
       const rows = list
         .sort((a, b) => a.commands[0].localeCompare(b.commands[0]))
         .map((p) => {
-          const cmd = `${prefix}${p.commands[0]}`
+          // Se listan todos los comandos del plugin, no solo el primero
+          const cmds = p.commands.map((c) => `${prefix}${c}`).join(', ')
           const desc = p.description ? ` » ${p.description}` : ''
-          return `│ ➜ *${cmd}*${desc}`
+          return `│ ➜ *${cmds}*${desc}`
         })
       return [
         `┏━━━━━━━━━━━━━━━━━━`,
@@ -85,7 +86,10 @@ export default {
       ].join('\n')
     })
 
-    const totalCmds = [...byCategory.values()].reduce((a, l) => a + l.length, 0)
+    const totalCmds = [...byCategory.values()].reduce(
+      (a, l) => a + l.reduce((n, p) => n + p.commands.length, 0),
+      0
+    )
     const header = [
       `╭━━━━━━━━━━━━━━━━━━━⬣`,
       `┃ 🤖 *${config.botName}*`,
