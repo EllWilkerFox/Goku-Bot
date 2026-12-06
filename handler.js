@@ -1,11 +1,23 @@
-// handler.js - recibe cada mensaje, detecta el comando y ejecuta el plugin.
+// handler.js - recibe cada mensaje, lo muestra en consola, detecta el comando y ejecuta el plugin.
 import { normalizeMessageContent, jidNormalizedUser } from '@whiskeysockets/baileys'
 import config from './config.js'
 import { findCommand } from './lib/plugins.js'
-import { log } from './lib/connection.js'
+import { logMessage, logError } from './lib/logger.js'
 import { onlyDigits } from './lib/utils.js'
 
 const isPnJid = (jid) => typeof jid === 'string' && jid.endsWith('@s.whatsapp.net')
+
+/** Boton de un mensaje interactivo (native flow) -> id del comando */
+function nativeFlowId(interactiveResponse) {
+  const raw = interactiveResponse?.nativeFlowResponseMessage?.paramsJson
+  if (!raw) return undefined
+  try {
+    const p = JSON.parse(raw)
+    return p?.id ?? p?.selectedId ?? p?.selectedRowId
+  } catch {
+    return undefined
+  }
+}
 
 function getText(message) {
   const c = normalizeMessageContent(message)
@@ -18,8 +30,15 @@ function getText(message) {
     c?.buttonsResponseMessage?.selectedButtonId ??
     c?.templateButtonReplyMessage?.selectedId ??
     c?.listResponseMessage?.singleSelectReply?.selectedRowId ??
+    nativeFlowId(c?.interactiveResponseMessage) ??
     ''
   )
+}
+
+/** Nombre del tipo de mensaje (conversation, imageMessage, ...) */
+function getType(message) {
+  const c = normalizeMessageContent(message)
+  return c ? Object.keys(c)[0] ?? 'desconocido' : 'desconocido'
 }
 
 export async function handler(sock, m) {
@@ -27,17 +46,6 @@ export async function handler(sock, m) {
   const chat = m.key.remoteJid
   if (chat === 'status@broadcast' || chat.endsWith('@newsletter') || chat.endsWith('@broadcast')) return
   if (m.key.fromMe && !config.respondToSelf) return
-
-  // -- Texto, prefijo y comando --
-  const text = getText(m.message).trim()
-  if (!text) return
-  const prefix = config.prefixes.find((p) => text.startsWith(p))
-  if (!prefix) return
-  const [cmd, ...args] = text.slice(prefix.length).trim().split(/\s+/)
-  const command = cmd?.toLowerCase()
-  if (!command) return
-  const plugin = findCommand(command)
-  if (!plugin) return
 
   // -- Quien escribe --
   const isGroup = chat.endsWith('@g.us')
@@ -48,6 +56,28 @@ export async function handler(sock, m) {
   const pnJid = [m.key.participantAlt, m.key.remoteJidAlt, sender].find(isPnJid)
   const senderNumber = pnJid ? onlyDigits(pnJid.split('@')[0].split(':')[0]) : ''
   const senderId = onlyDigits(sender.split('@')[0].split(':')[0])
+
+  // -- Texto y registro en consola --
+  const text = getText(m.message).trim()
+  logMessage({
+    id: sock.botId ?? 'bot',
+    pushName: m.pushName,
+    number: senderNumber || senderId,
+    type: getType(m.message),
+    chat: isGroup ? 'Grupo' : 'Privado',
+    text,
+  })
+
+  // -- Prefijo y comando --
+  if (!text) return
+  const prefix = config.prefixes.find((p) => text.startsWith(p))
+  if (!prefix) return
+  const [cmd, ...args] = text.slice(prefix.length).trim().split(/\s+/)
+  const command = cmd?.toLowerCase()
+  if (!command) return
+  const plugin = findCommand(command)
+  if (!plugin) return
+
   const isOwner = Boolean(m.key.fromMe) || config.owners.some((o) => o === senderNumber || o === senderId)
 
   // -- Restricciones del plugin --
@@ -71,7 +101,7 @@ export async function handler(sock, m) {
   try {
     await plugin.run(ctx)
   } catch (e) {
-    log(sock.botId ?? 'bot', `Error en .${command}:`, e)
+    logError({ id: sock.botId ?? 'bot', where: `.${command}`, error: e })
     await ctx.reply(config.messages.error).catch(() => {})
   }
 }

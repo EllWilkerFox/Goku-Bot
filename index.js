@@ -6,10 +6,11 @@ import { createConnection, log } from './lib/connection.js'
 import { loadPlugins } from './lib/plugins.js'
 import { restoreSubbots, stopAllSubbots } from './lib/subbots.js'
 import { isLinked, onlyDigits } from './lib/utils.js'
+import { logError } from './lib/logger.js'
 import { handler } from './handler.js'
 
-process.on('unhandledRejection', (e) => console.log('[unhandledRejection]', e))
-process.on('uncaughtException', (e) => console.log('[uncaughtException]', e))
+process.on('unhandledRejection', (e) => logError({ id: 'main', where: 'unhandledRejection', error: e }))
+process.on('uncaughtException', (e) => logError({ id: 'main', where: 'uncaughtException', error: e }))
 
 /** Pregunta el numero por consola hasta que sea valido */
 async function promptPhone() {
@@ -62,6 +63,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error('Error fatal al iniciar:', e)
+  logError({ id: 'main', where: 'arranque', error: e })
   process.exit(1)
 })
