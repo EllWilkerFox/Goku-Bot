@@ -40,7 +40,7 @@ export default {
   mainOnly: true,
 
   async run({ reply, config }) {
-    await reply(`♻️ Reiniciando Goku Bot 🐉 *${config.botName}*...\nVuelvo en unos segundos.`)
+    await reply(`♻️ Reiniciando🐉 *${config.botName}*...\nVuelvo en unos segundos 🐉.`)
     // Pequena espera para que el mensaje salga antes de cerrar la conexion
     setTimeout(() => {
       console.log('[restart] Reinicio pedido por el dueno')
