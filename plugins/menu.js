@@ -72,11 +72,20 @@ export default {
       const icon = CATEGORY_ICONS[cat] || '📁'
       const rows = list
         .sort((a, b) => a.commands[0].localeCompare(b.commands[0]))
-        .map((p) => {
-          // Se listan todos los comandos del plugin, no solo el primero
+        .flatMap((p) => {
+          // Si el plugin trae una descripcion por comando, cada comando va en
+          // su propia linea con su texto. Si no, se listan juntos como antes.
+          const propias = p.descriptions ?? {}
+          const tienePropias = p.commands.some((c) => propias[c])
+          if (tienePropias) {
+            return p.commands.map((c) => {
+              const desc = propias[c] ?? p.description
+              return `│ ➜ *${prefix}${c}*${desc ? ` » ${desc}` : ''}`
+            })
+          }
           const cmds = p.commands.map((c) => `${prefix}${c}`).join(', ')
           const desc = p.description ? ` » ${p.description}` : ''
-          return `│ ➜ *${cmds}*${desc}`
+          return [`│ ➜ *${cmds}*${desc}`]
         })
       return [
         `┏━━━━━━━━━━━━━━━━━━`,

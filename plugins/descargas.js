@@ -22,6 +22,24 @@ const SCRAPERS = ['', 'ytmp3sc', 'cnv']
 
 const isUrl = (s) => /^https?:\/\//i.test(s)
 
+/**
+ * Deja el enlace de Instagram en su forma limpia: sin ?igsh=, utm ni /reels/.
+ * La API falla menos con esta forma.
+ */
+function normalizarIg(texto) {
+  const original = String(texto).trim()
+  try {
+    const u = new URL(original)
+    if (!/(^|\.)instagram\.com$/i.test(u.hostname)) return original
+    const m = u.pathname.match(/\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/)
+    if (!m) return original
+    const tipo = m[1].toLowerCase() === 'reels' ? 'reel' : m[1].toLowerCase()
+    return `https://www.instagram.com/${tipo}/${m[2]}/`
+  } catch {
+    return original
+  }
+}
+
 function nombreArchivo(titulo, ext) {
   const limpio = String(titulo || 'archivo')
     .replace(/[\\/:*?"<>|]/g, '')
@@ -283,6 +301,22 @@ export default {
   category: 'download',
   description: 'Descarga audio y video de YouTube, Instagram, Facebook, MediaFire y Spotify',
 
+  // Cada comando con su propia descripcion para el menu
+  descriptions: {
+    play: 'audio de YouTube',
+    mp3: 'igual que play',
+    play2: 'video de YouTube',
+    ig: 'foto o video de Instagram',
+    instagram: 'igual que ig',
+    fb: 'video de Facebook',
+    facebook: 'igual que fb',
+    mf: 'archivo de MediaFire',
+    mediafire: 'igual que mf',
+    spotify: 'audio de Spotify',
+    descargas: 'lista de comandos de descarga',
+    dl: 'igual que descargas',
+  },
+
   async run(ctx) {
     const { command, text, reply } = ctx
 
@@ -309,7 +343,25 @@ export default {
 
       if (command === 'ig' || command === 'instagram') {
         if (!isUrl(text)) throw new Error('Manda un enlace de Instagram.')
-        const info = await apiGet('/api/instagram', { url: text })
+
+        // /api/instagram responde intermitente con links validos (a veces el
+        // mismo link falla y al rato sirve): se reintenta con el link
+        // normalizado y, de ultimo, con el que mandaron.
+        const limpio = normalizarIg(text)
+        const intentos = limpio === text ? [limpio, limpio, limpio] : [limpio, limpio, limpio, text]
+        let info = null
+        let ultimoError = null
+        for (let i = 0; i < intentos.length; i++) {
+          try {
+            info = await apiGet('/api/instagram', { url: intentos[i] })
+            break
+          } catch (e) {
+            ultimoError = e
+            if (i < intentos.length - 1) await new Promise((r) => setTimeout(r, 2000 * (i + 1)))
+          }
+        }
+        if (!info) throw new Error(ultimoError?.message || 'No se encontro contenido en ese enlace.')
+
         // La API devuelve { title, username, media: [{ type, url }] }
         const items = (info?.media ?? info?.items ?? [])
           .map((m) => ({
