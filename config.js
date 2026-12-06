@@ -10,7 +10,13 @@ export default {
 
   // Duenos: numero con codigo de pais, sin "+" ni espacios.
   // Si WhatsApp te identifica con LID, puedes poner tambien ese numero.
-  owners: ['584125877491', '195941541883904', '59163069329'],
+  owners: [
+    '584125877491',
+    '195941541883904',
+    '59163069329',
+    '584125877491',
+    '584125877491',
+  ],
 
   // Si es true, el bot tambien responde a mensajes enviados desde su propia cuenta
   respondToSelf: false,
@@ -22,7 +28,7 @@ export default {
     //   imagen -> .jpg .jpeg .png .webp .gif
     //   video  -> .mp4 .mov .webm .mkv .3gp
     // Dejalo vacio [] para enviar el menu solo en texto.
-    media: ['https://picsum.photos/800/500'],
+    media: ['https://files.catbox.moe/0t63c5.jpg'],
     footer: '(c) 🐉 Goku Bot 🐉',
   },
 
