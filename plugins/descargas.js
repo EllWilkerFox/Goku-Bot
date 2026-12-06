@@ -1,5 +1,6 @@
 // Plugin "Descargas": comandos de descarga con la API de YOSOYYO.
-//   .play <texto | url>   -> audio de YouTube (mp3)
+//   .play <texto | url>   -> tarjeta con los datos y audio de YouTube
+//   .play2 <texto | url>  -> igual pero con video (los largos van como documento)
 //   .ig <url>             -> foto o video de Instagram
 //   .fb <url>             -> video de Facebook
 //   .mf <url>             -> archivo de MediaFire (scraper propio)
@@ -7,9 +8,17 @@
 //   .descargas            -> lista de comandos
 import { apiGet, downloadMedia, downloadFirst } from '../lib/yosoyyo.js'
 import { downloadMediafire, esMediafire } from '../lib/mediafire.js'
+import { anotarExito, anotarFallo, ordenar } from '../lib/fuentes.js'
 
 const MB = 1024 * 1024
-const LIMITE = { audio: 32 * MB, video: 64 * MB, imagen: 10 * MB, archivo: 100 * MB }
+const LIMITE = { audio: 32 * MB, video: 96 * MB, imagen: 10 * MB, archivo: 100 * MB }
+
+// Un video mas largo o mas pesado que esto se manda como documento
+const VIDEO_DOC_SEGUNDOS = 5 * 60
+const VIDEO_DOC_BYTES = 60 * MB
+
+// Scrapers que acepta la API: '' es el automatico
+const SCRAPERS = ['', 'ytmp3sc', 'cnv']
 
 const isUrl = (s) => /^https?:\/\//i.test(s)
 
@@ -31,6 +40,23 @@ function extDeMime(mime) {
   return 'mp3'
 }
 
+/** "3:33" o "1:01:26" -> segundos */
+function segundos(duracion) {
+  const partes = String(duracion ?? '').split(':').map(Number)
+  if (!partes.length || partes.some((n) => Number.isNaN(n))) return 0
+  return partes.reduce((total, n) => total * 60 + n, 0)
+}
+
+/** De un enlace de googlevideo saca el itag y el mime (audio/mp4, video/mp4...) */
+function etiqueta(url) {
+  try {
+    const p = new URL(url).searchParams
+    return { itag: p.get('itag') ?? '', mime: (p.get('mime') ?? '').toLowerCase() }
+  } catch {
+    return { itag: '', mime: '' }
+  }
+}
+
 async function enviarAudio(ctx, media, titulo) {
   const mimetype = media.mimetype.startsWith('audio/') ? media.mimetype : 'audio/mpeg'
   await ctx.reply({
@@ -41,67 +67,195 @@ async function enviarAudio(ctx, media, titulo) {
   })
 }
 
-async function enviarVideo(ctx, media, caption) {
-  await ctx.reply({
+/** Envia el video; si dura o pesa demasiado, lo manda como documento. */
+export async function enviarVideoOAchivo(ctx, media, { titulo, duracion, caption }) {
+  const porTiempo = segundos(duracion) > VIDEO_DOC_SEGUNDOS
+  const porPeso = media.buffer.length > VIDEO_DOC_BYTES
+
+  if (porTiempo || porPeso) {
+    const motivo = porTiempo
+      ? `Dura mas de ${VIDEO_DOC_SEGUNDOS / 60} minutos`
+      : `Pesa mas de ${Math.round(VIDEO_DOC_BYTES / MB)} MB`
+    return ctx.reply({
+      document: media.buffer,
+      mimetype: media.mimetype.startsWith('video/') ? media.mimetype : 'video/mp4',
+      fileName: nombreArchivo(titulo, 'mp4'),
+      caption: [caption, `📄 ${motivo}, va como documento.`].filter(Boolean).join('\n'),
+    })
+  }
+
+  return ctx.reply({
     video: media.buffer,
     mimetype: media.mimetype.startsWith('video/') ? media.mimetype : 'video/mp4',
     caption,
   })
 }
 
-/** Audio de YouTube: acepta una busqueda o una URL. */
-async function youtubeAudio(ctx, entrada) {
-  const candidatos = []
+/** Tarjeta con imagen y datos de lo que se esta descargando. */
+async function tarjetaInfo(ctx, datos, icono = '🎵') {
+  const texto = [
+    `${icono} *${datos.titulo}*`,
+    datos.canal ? `👤 ${datos.canal}` : '',
+    datos.duracion ? `⏱️ ${datos.duracion}` : '',
+    datos.vistas ? `👀 ${Number(datos.vistas).toLocaleString('es')} vistas` : '',
+    datos.url ?? '',
+  ]
+    .filter(Boolean)
+    .join('\n')
 
-  if (isUrl(entrada)) {
-    candidatos.push({ url: entrada })
-  } else {
-    const busqueda = await apiGet('/api/ytsearch', { q: entrada })
-    // El endpoint devuelve un arreglo (o { result: [...] } segun la version)
-    const lista = Array.isArray(busqueda) ? busqueda : (busqueda?.result ?? [])
-    for (const v of lista.slice(0, 2)) if (v?.videoUrl) candidatos.push({ url: v.videoUrl, titulo: v.title })
-    if (!candidatos.length) throw new Error(`No encontre resultados para "${entrada}".`)
+  if (!datos.thumbnail) return ctx.reply(texto)
+  try {
+    await ctx.reply({ image: { url: datos.thumbnail }, caption: texto })
+  } catch {
+    await ctx.reply(texto)
+  }
+}
+
+/** Candidatos a descargar: lo que devuelve la busqueda o el link que mandaron. */
+async function candidatosYoutube(entrada) {
+  if (isUrl(entrada)) return [{ url: entrada }]
+
+  const busqueda = await apiGet('/api/ytsearch', { q: entrada })
+  // El endpoint devuelve un arreglo (o { result: [...] } segun la version)
+  const lista = Array.isArray(busqueda) ? busqueda : (busqueda?.result ?? [])
+  const candidatos = lista
+    .filter((v) => v?.videoUrl)
+    .slice(0, 2)
+    .map((v) => ({
+      url: v.videoUrl,
+      titulo: v.title,
+      canal: v.channelName,
+      duracion: v.duration,
+      vistas: v.views,
+      thumbnail: v.thumbnailUrl,
+    }))
+
+  if (!candidatos.length) throw new Error(`No encontre resultados para "${entrada}".`)
+  return candidatos
+}
+
+/**
+ * Ordena los enlaces de la API: primero el formato pedido y, dentro de eso,
+ * las fuentes que mejor respondieron segun el aprendizaje.
+ */
+function ordenarEnlaces(info, tipo) {
+  const lista = (info?.results ?? []).filter((r) => r?.download)
+  const fuentes = [...new Set(lista.map((r) => `fuente:${r.source ?? 'desconocida'}`))]
+  const prioridad = ordenar(fuentes)
+  const pesoFuente = (r) => prioridad.indexOf(`fuente:${r.source ?? 'desconocida'}`)
+
+  const pesoFormato = (r) => {
+    const { itag, mime } = etiqueta(r.download)
+    if (tipo === 'audio') {
+      if (mime.startsWith('audio/mpeg')) return 0
+      if (mime.startsWith('audio/mp4')) return 1
+      if (mime.startsWith('audio/')) return 2
+      return 5
+    }
+    // Videos con audio incluido: 22 (720p) y 18 (360p)
+    if (itag === '22') return 0
+    if (itag === '18') return 1
+    if (itag === '59' || itag === '17') return 2
+    if (mime.startsWith('video/')) return 3
+    return 5
   }
 
+  return lista.sort((a, b) => pesoFormato(a) - pesoFormato(b) || pesoFuente(a) - pesoFuente(b))
+}
+
+const claveScraper = (scraper) => `scraper:${scraper || 'auto'}`
+
+/**
+ * Descarga de YouTube con aprendizaje: prueba los scrapers y las fuentes en el
+ * orden que dejo el historial y baja al fondo los que fallan.
+ */
+async function youtube(ctx, entrada, tipo) {
+  const candidatos = await candidatosYoutube(entrada)
   const fallos = []
-  for (const c of candidatos) {
-    let info = null
-    try {
-      info = await apiGet('/api/youtube/v2', { url: c.url, format: 'mp3' })
-    } catch (e) {
-      fallos.push(e.message)
-      continue
-    }
+  let tarjetaEnviada = false
+  const inicio = Date.now()
+  const sinTiempo = () => Date.now() - inicio > 240_000
 
-    const enlaces = (info?.results ?? []).map((r) => r.download).filter(Boolean)
-    if (!enlaces.length) {
-      fallos.push(`La API no devolvio enlaces para ${info.title ?? c.url}`)
-      continue
-    }
+  for (const candidato of candidatos) {
+    if (sinTiempo()) break
+    for (const clave of ordenar(SCRAPERS.map(claveScraper))) {
+      if (sinTiempo()) break
+      const scraper = clave.replace('scraper:', '') === 'auto' ? '' : clave.replace('scraper:', '')
 
-    let media = null
-    try {
-      // YouTube firma los enlaces para una IP concreta: si uno falla se prueba el siguiente
-      media = await downloadFirst(enlaces, { maxBytes: LIMITE.audio })
-    } catch (e) {
-      fallos.push(e.message)
-      continue
-    }
+      let info = null
+      try {
+        info = await apiGet(
+          '/api/youtube/v2',
+          { url: candidato.url, format: tipo === 'audio' ? 'mp3' : 'mp4', scraper },
+          { timeoutMs: 45_000 },
+        )
+      } catch (e) {
+        anotarFallo(clave)
+        fallos.push(e.message)
+        continue
+      }
 
-    // La API a veces devuelve un titulo generico: se prefiere el de la busqueda
-    const generico = !info.title || /^youtube video$/i.test(info.title)
-    const titulo = (generico ? c.titulo : info.title) || info.title || 'audio'
-    await enviarAudio(ctx, media, titulo)
-    await ctx.reply([`🎵 *${titulo}*`, info.duration ? `⏱️ ${info.duration}` : '', c.url].filter(Boolean).join('\n'))
-    return
+      // La API a veces devuelve un titulo generico: se prefiere el de la busqueda
+      const generico = !info?.title || /^youtube video$/i.test(info.title)
+      const titulo = (generico ? candidato.titulo || info?.title : info.title) || 'Video de YouTube'
+      const duracion = info?.duration || candidato.duracion
+
+      if (!tarjetaEnviada) {
+        await tarjetaInfo(ctx, {
+          titulo,
+          canal: candidato.canal,
+          duracion,
+          vistas: candidato.vistas,
+          thumbnail: info?.thumbnail || candidato.thumbnail,
+          url: candidato.url,
+        }, tipo === 'audio' ? '🎵' : '🎬')
+        tarjetaEnviada = true
+      }
+
+      const enlaces = ordenarEnlaces(info, tipo)
+      if (!enlaces.length) {
+        anotarFallo(clave)
+        fallos.push(`La API no devolvio enlaces de ${tipo}`)
+        continue
+      }
+
+      // Pocos intentos: cada enlace que falla cuesta tiempo
+      for (const enlace of enlaces.slice(0, tipo === 'audio' ? 4 : 3)) {
+        let media = null
+        try {
+          media = await downloadMedia(enlace.download, {
+            maxBytes: tipo === 'audio' ? LIMITE.audio : LIMITE.video,
+          })
+        } catch (e) {
+          anotarFallo(`fuente:${enlace.source ?? 'desconocida'}`)
+          fallos.push(e.message)
+          continue
+        }
+
+        // Sirvio: este scraper y esta fuente suben en la lista
+        anotarExito(clave)
+        anotarExito(`fuente:${enlace.source ?? 'desconocida'}`)
+
+        if (tipo === 'audio') {
+          await enviarAudio(ctx, media, titulo)
+        } else {
+          await enviarVideoOAchivo(ctx, media, { titulo, duracion, caption: `🎬 *${titulo}*` })
+        }
+        return
+      }
+
+      anotarFallo(clave)
+    }
   }
 
-  throw new Error(`YouTube no entrego el audio, prueba otra vez en un momento.${fallos.length ? `\n${fallos[0]}` : ''}`)
+  throw new Error(
+    `No se pudo descargar de YouTube, prueba otra vez en un momento.${fallos.length ? `\n${fallos[0]}` : ''}`,
+  )
 }
 
 export default {
   name: 'descargas',
-  commands: ['play', 'mp3', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
+  commands: ['play', 'mp3', 'play2', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
   category: 'download',
   description: 'Descarga audio y video de YouTube, Instagram, Facebook, MediaFire y Spotify',
 
@@ -113,6 +267,7 @@ export default {
         '📥 *Comandos de descarga*',
         '',
         `*${ctx.prefix}play <texto o link>* — audio de YouTube`,
+        `*${ctx.prefix}play2 <texto o link>* — video de YouTube`,
         `*${ctx.prefix}ig <link>* — foto o video de Instagram`,
         `*${ctx.prefix}fb <link>* — video de Facebook`,
         `*${ctx.prefix}mf <link>* — archivo de MediaFire`,
@@ -125,14 +280,15 @@ export default {
     await reply('⏳ Descargando...')
 
     try {
-      if (command === 'play' || command === 'mp3') return await youtubeAudio(ctx, text)
+      if (command === 'play' || command === 'mp3') return await youtube(ctx, text, 'audio')
+      if (command === 'play2') return await youtube(ctx, text, 'video')
 
       if (command === 'ig' || command === 'instagram') {
         if (!isUrl(text)) throw new Error('Manda un enlace de Instagram.')
         const info = await apiGet('/api/instagram', { url: text })
         const items = (info?.media ?? []).filter((m) => m?.url)
         if (!items.length) throw new Error('No se encontro contenido en ese enlace.')
-        const caption = [`📸 *Instagram*`, info.username ? `👤 ${info.username}` : '', info.title ?? '']
+        const caption = ['📸 *Instagram*', info.username ? `👤 ${info.username}` : '', info.title ?? '']
           .filter(Boolean)
           .join('\n')
 
@@ -140,7 +296,7 @@ export default {
         for (const item of items.slice(0, 4)) {
           const esVideo = item.type === 'video'
           const media = await downloadMedia(item.url, { maxBytes: esVideo ? LIMITE.video : LIMITE.imagen })
-          if (esVideo) await enviarVideo(ctx, media, caption)
+          if (esVideo) await ctx.reply({ video: media.buffer, mimetype: 'video/mp4', caption })
           else await ctx.reply({ image: media.buffer, mimetype: media.mimetype, caption })
           enviados++
         }
@@ -154,17 +310,23 @@ export default {
         const enlaces = [info?.links?.HD, info?.links?.SD].filter(Boolean)
         if (!enlaces.length) throw new Error('No se encontro video en ese enlace.')
         const media = await downloadFirst(enlaces, { maxBytes: LIMITE.video })
-        return await enviarVideo(ctx, media, `🎬 *${info.title ?? 'Facebook'}*`)
+        return await ctx.reply({
+          video: media.buffer,
+          mimetype: media.mimetype.startsWith('video/') ? media.mimetype : 'video/mp4',
+          caption: `🎬 *${info.title ?? 'Facebook'}*`,
+        })
       }
 
-            if (command === 'mf' || command === 'mediafire') {
+      if (command === 'mf' || command === 'mediafire') {
         if (!esMediafire(text)) throw new Error('Manda un enlace de MediaFire.')
         const archivo = await downloadMediafire(text)
         return await reply({
           document: archivo.buffer,
           mimetype: archivo.mimetype,
           fileName: archivo.fileName,
-          caption: [`📦 *${archivo.fileName}*`, archivo.sizeText ? `💾 ${archivo.sizeText}` : ''].filter(Boolean).join('\n'),
+          caption: [`📦 *${archivo.fileName}*`, archivo.sizeText ? `💾 ${archivo.sizeText}` : '']
+            .filter(Boolean)
+            .join('\n'),
         })
       }
 

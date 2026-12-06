@@ -1,6 +1,7 @@
 node_modules/
 sessions/
 database/
+data/
 .restart-state.json
 *.log
 .env
