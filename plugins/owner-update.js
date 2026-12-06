@@ -15,7 +15,7 @@ function isOwner(m, config) {
 
 export default {
   name: 'update',
-  commands: ['update', 'fix', 'actualizar'],
+  commands: ['reload', 'recargar', 'reiniciar'],
   category: 'owner',
   description: 'Recarga el Ki del bot y despierta nuevos poderes',
   ownerOnly: true,
