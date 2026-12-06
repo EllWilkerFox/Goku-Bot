@@ -319,24 +319,34 @@ const STYLES = [
   {
     id: 15,
     group: 'Especiales',
-    name: 'Producto',
-    desc: 'Tarjeta de producto del catalogo.',
+    name: 'Tarjeta de producto',
+    desc: 'Foto, precio y botones de compra.',
     async run(ctx) {
       const v = vars(ctx)
       const img = await getImage(6)
-      await ctx.reply({
-        product: {
-          title: `${v.bot} Premium`,
-          description: `Producto de demostracion enviado por ${v.bot}`,
-          productId: 'GOKU-001',
-          retailerId: 'GOKU-BOT',
-          url: 'https://github.com/EllWilkerFox/Goku-Bot',
-          priceAmount1000: 50000,
-          currencyCode: 'USD',
-          body: `🔥 Pedido por *${v.user}*`,
-          footer: ctx.config.menu.footer,
-          productImage: img.buffer,
-        },
+      const nombre = `${v.bot} Premium`
+      const precio = 'USD 50.00'
+
+      await sendMedia(ctx, {
+        image: img.buffer,
+        caption: [
+          `🛍️ *${nombre}*`,
+          '',
+          'Producto de demostracion del catalogo.',
+          `💵 Precio: *${precio}*`,
+          '📦 Codigo: *GOKU-001*',
+          '',
+          `Pedido por *${v.user}*`,
+        ].join('\n'),
+      })
+
+      await interactive(ctx, {
+        header: 'Producto',
+        title: `🛍️ *${nombre}* — ${precio}\n\nToca un boton para verlo o pedirlo.`,
+        buttons: [
+          { name: 'cta_url', buttonParamsJson: json({ display_text: '🌐 Ver producto', url: 'https://github.com/EllWilkerFox/Goku-Bot' }) },
+          { name: 'quick_reply', buttonParamsJson: json({ display_text: '🛒 Pedir', id: 'producto_pedir' }) },
+        ],
       })
     },
   },
