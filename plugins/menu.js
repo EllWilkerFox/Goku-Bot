@@ -2,10 +2,6 @@ import { getPlugins } from '../lib/plugins.js'
 import { countSubbots } from '../lib/subbots.js'
 import { formatUptime, pick, toMedia } from '../lib/utils.js'
 
-// El medio del menu (imagen o video) se configura en config.menu.media
-const VIDEO_EXT = /\.(mp4|mov|webm|mkv|3gp|m4v)([?#].*)?$/i
-const isVideo = (src) => typeof src === 'string' && VIDEO_EXT.test(src)
-
 const CATEGORY_ORDER = [
   'general',
   'info',
@@ -110,13 +106,11 @@ export default {
       config.menu.footer,
     ].join('\n')
 
-    const media = config.menu.media ?? []
-    if (!media.length) return reply(caption)
+    const images = config.menu?.images ?? []
+    if (!images.length) return reply(caption)
 
-    const src = pick(media)
-    const file = toMedia(src)
     try {
-      await reply(isVideo(src) ? { video: file, caption } : { image: file, caption })
+      await reply({ image: toMedia(pick(images)), caption })
     } catch {
       await reply(caption)
     }
