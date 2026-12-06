@@ -1,7 +1,7 @@
 {
-  "name": "bot-whatsapp-plugins",
+  "name": "🐉 Goku Bot 🐉",
   "version": "1.0.0",
-  "description": "Bot de WhatsApp por plugins con subbots (Baileys)",
+  "description": "Bot de WhatsApp Full Ki Saiyajin",
   "type": "module",
   "main": "index.js",
   "engines": { "node": ">=20" },
