@@ -85,38 +85,53 @@ function etiqueta(url) {
   }
 }
 
+/**
+ * El archivo bajado vive en disco: se le pasa la ruta a Baileys y el mismo lo
+ * lee por partes, sin cargarlo entero en memoria.
+ */
+const desdeDisco = (media) => ({ url: media.path })
+
 async function enviarAudio(ctx, media, titulo) {
   const mimetype = media.mimetype.startsWith('audio/') ? media.mimetype : 'audio/mpeg'
-  await ctx.reply({
-    audio: media.buffer,
-    mimetype,
-    ptt: false,
-    fileName: nombreArchivo(titulo, extDeMime(mimetype)),
-  })
+  try {
+    await ctx.reply({
+      audio: desdeDisco(media),
+      mimetype,
+      ptt: false,
+      fileName: nombreArchivo(titulo, extDeMime(mimetype)),
+    })
+  } finally {
+    await media.borrar()
+  }
 }
 
 /** Envia el video; si dura o pesa demasiado, lo manda como documento. */
 export async function enviarVideoOAchivo(ctx, media, { titulo, duracion, caption }) {
   const porTiempo = segundos(duracion) > VIDEO_DOC_SEGUNDOS
-  const porPeso = media.buffer.length > VIDEO_DOC_BYTES
+  const porPeso = media.size > VIDEO_DOC_BYTES
+  const mimetype = media.mimetype.startsWith('video/') ? media.mimetype : 'video/mp4'
 
-  if (porTiempo || porPeso) {
-    const motivo = porTiempo
-      ? `Dura mas de ${VIDEO_DOC_SEGUNDOS / 60} minutos`
-      : `Pesa mas de ${Math.round(VIDEO_DOC_BYTES / MB)} MB`
-    return ctx.reply({
-      document: media.buffer,
-      mimetype: media.mimetype.startsWith('video/') ? media.mimetype : 'video/mp4',
-      fileName: nombreArchivo(titulo, 'mp4'),
-      caption: [caption, `📄 ${motivo}, va como documento.`].filter(Boolean).join('\n'),
+  try {
+    if (porTiempo || porPeso) {
+      const motivo = porTiempo
+        ? `Dura mas de ${VIDEO_DOC_SEGUNDOS / 60} minutos`
+        : `Pesa mas de ${Math.round(VIDEO_DOC_BYTES / MB)} MB`
+      return await ctx.reply({
+        document: desdeDisco(media),
+        mimetype,
+        fileName: nombreArchivo(titulo, 'mp4'),
+        caption: [caption, `📄 ${motivo}, va como documento.`].filter(Boolean).join('\n'),
+      })
+    }
+
+    return await ctx.reply({
+      video: desdeDisco(media),
+      mimetype,
+      caption,
     })
+  } finally {
+    await media.borrar()
   }
-
-  return ctx.reply({
-    video: media.buffer,
-    mimetype: media.mimetype.startsWith('video/') ? media.mimetype : 'video/mp4',
-    caption,
-  })
 }
 
 /** Tarjeta con imagen y datos de lo que se esta descargando. */
@@ -481,9 +496,13 @@ export default {
         for (const item of items.slice(0, 4)) {
           const esVideo = item.tipo === 'video'
           const media = await downloadMedia(item.url, { maxBytes: esVideo ? LIMITE.video : LIMITE.imagen })
-          if (esVideo) await ctx.reply({ video: media.buffer, mimetype: 'video/mp4', caption })
-          else await ctx.reply({ image: media.buffer, mimetype: media.mimetype, caption })
-          enviados++
+          try {
+            if (esVideo) await ctx.reply({ video: desdeDisco(media), mimetype: 'video/mp4', caption })
+            else await ctx.reply({ image: desdeDisco(media), mimetype: media.mimetype, caption })
+            enviados++
+          } finally {
+            await media.borrar()
+          }
         }
         if (!enviados) throw new Error('No se pudo descargar ninguna foto o video.')
         return
@@ -513,14 +532,18 @@ export default {
       if (command === 'mf' || command === 'mediafire') {
         if (!esMediafire(text)) throw new Error('Manda un enlace de MediaFire.')
         const archivo = await downloadMediafire(text)
-        return await reply({
-          document: archivo.buffer,
-          mimetype: archivo.mimetype,
-          fileName: archivo.fileName,
-          caption: [`📦 *${archivo.fileName}*`, archivo.sizeText ? `💾 ${archivo.sizeText}` : '']
-            .filter(Boolean)
-            .join('\n'),
-        })
+        try {
+          return await reply({
+            document: desdeDisco(archivo),
+            mimetype: archivo.mimetype,
+            fileName: archivo.fileName,
+            caption: [`📦 *${archivo.fileName}*`, archivo.sizeText ? `💾 ${archivo.sizeText}` : '']
+              .filter(Boolean)
+              .join('\n'),
+          })
+        } finally {
+          await archivo.borrar()
+        }
       }
 
       if (command === 'spotify') {
