@@ -214,27 +214,39 @@ async function datosSpotifyEmbed(url) {
 const claveScraper = (scraper) => `scraper:${scraper || 'auto'}`
 
 /**
- * Descarga con la API de GURA (proveedor principal): se queda con el primer
- * resultado de la busqueda y baja el audio o el video.
+ * Descarga con la API de GURA (proveedor principal).
+ *
+ * Con un link de YouTube se le pasa tal cual a la API de descarga y, apenas
+ * devuelve el enlace, el archivo empieza a bajarse; la tarjeta se manda
+ * despues, mientras la descarga ya esta en marcha. Sin link primero se busca y
+ * se usa el primer resultado.
+ *
  * `estado.tarjeta` evita mandar la tarjeta dos veces si despues se usa el respaldo.
  */
 async function youtubeGura(ctx, entrada, tipo, estado) {
   const porUrl = isUrl(entrada)
+  const icono = tipo === 'audio' ? '🎵' : '🎬'
   const candidato = porUrl ? { url: entrada } : await buscarYoutube(entrada)
 
-  // Se pide la descarga y, sin esperarla, se manda la tarjeta con los datos de
-  // la busqueda: el usuario ve algo al instante
+  // El link va derecho a la API de descarga
   const pedirEnlace = () =>
     tipo === 'audio' ? descargarAudio(candidato.url) : descargarVideo(candidato.url)
   const descarga = pedirEnlace()
   descarga.catch(() => {}) // el error se atiende abajo, esto evita un rechazo suelto
 
+  // Con datos de la busqueda la tarjeta sale al instante, sin esperar la API
   if (!porUrl && !estado.tarjeta) {
-    await tarjetaInfo(ctx, candidato, tipo === 'audio' ? '🎵' : '🎬')
+    await tarjetaInfo(ctx, candidato, icono)
     estado.tarjeta = true
   }
 
   let info = await descarga
+  const limite = tipo === 'audio' ? LIMITE.audio : LIMITE.video
+
+  // La descarga del archivo arranca ya; la tarjeta deja de ser prioridad
+  let descargaMedia = downloadMedia(info.enlace, { maxBytes: limite })
+  descargaMedia.catch(() => {})
+
   let titulo = info.titulo || candidato.titulo || 'Video de YouTube'
   let duracion = info.duracion || candidato.duracion
 
@@ -246,15 +258,17 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
       vistas: candidato.vistas,
       thumbnail: info.thumbnail || candidato.thumbnail,
       url: candidato.url,
-    }, tipo === 'audio' ? '🎵' : '🎬')
+    }, icono)
     estado.tarjeta = true
   }
 
-  const limite = tipo === 'audio' ? LIMITE.audio : LIMITE.video
   let media = null
   try {
-    media = await downloadMedia(info.enlace, { maxBytes: limite })
+    media = await descargaMedia
   } catch (primerError) {
+    // Si lo que fallo fue el peso, otro enlace da el mismo problema
+    if (/el limite es/i.test(primerError.message)) throw primerError
+
     // El enlace guardado en el cache pudo caducar: se pide uno nuevo, una vez
     olvidarDescarga(candidato.url, tipo)
     info = await pedirEnlace()
