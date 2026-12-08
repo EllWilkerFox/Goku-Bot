@@ -119,11 +119,14 @@ export default {
       config.menu.footer,
     ].join('\n')
 
-    const images = config.menu?.images ?? []
-    if (!images.length) return reply(caption)
+    const media = config.menu?.media ?? []
+    if (!media.length) return reply(caption)
 
+    const src = pick(media)
+    const ext = String(src).split('?')[0].split('.').pop().toLowerCase()
+    const isVideo = ['mp4', 'mov', 'webm', 'mkv', '3gp'].includes(ext)
     try {
-      await reply({ image: toMedia(pick(images)), caption })
+      await reply(isVideo ? { video: toMedia(src), caption } : { image: toMedia(src), caption })
     } catch {
       await reply(caption)
     }
