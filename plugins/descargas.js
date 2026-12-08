@@ -17,7 +17,11 @@ import { anotarExito, anotarFallo, ordenar } from '../lib/fuentes.js'
 calentar()
 
 const MB = 1024 * 1024
-const LIMITE = { audio: 32 * MB, video: 96 * MB, imagen: 10 * MB, archivo: 100 * MB }
+const GB = 1024 * MB
+
+// El audio no tiene limite de peso ni de duracion; el video llega hasta los 2 GB
+// que acepta WhatsApp como documento
+const LIMITE = { audio: Infinity, video: 2 * GB, imagen: 10 * MB, archivo: 100 * MB }
 
 // Un video mas largo o mas pesado que esto se manda como documento
 const VIDEO_DOC_SEGUNDOS = 5 * 60
