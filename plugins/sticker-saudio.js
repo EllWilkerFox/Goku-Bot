@@ -17,7 +17,7 @@ import {
   isAudioMime,
 } from '../lib/sticker.js'
 
-const MAX_SEGUNDOS = 8
+const MAX_SEGUNDOS = 40
 const MAX_BYTES = 20 * 1024 * 1024
 
 const FILTRO_RELLENO = 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba'
