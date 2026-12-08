@@ -1,12 +1,14 @@
-// Plugin "Descargas": comandos de descarga con la API de YOSOYYO.
+// Plugin "Descargas": comandos de descarga.
 //   .play <texto | url>   -> tarjeta con los datos y audio de YouTube
 //   .play2 <texto | url>  -> igual pero con video (los largos van como documento)
+//   YouTube usa como proveedor principal la API de GURA y, si falla, la de YOSOYYO.
 //   .ig <url>             -> foto o video de Instagram
 //   .fb <url>             -> video de Facebook
 //   .mf <url>             -> archivo de MediaFire (scraper propio)
 //   .spotify <url>        -> audio de Spotify
 //   .descargas            -> lista de comandos
 import { apiGet, downloadMedia, downloadFirst } from '../lib/yosoyyo.js'
+import { buscarYoutube, descargarAudio, descargarVideo } from '../lib/gura.js'
 import { downloadMediafire, esMediafire } from '../lib/mediafire.js'
 import { anotarExito, anotarFallo, ordenar } from '../lib/fuentes.js'
 
@@ -208,13 +210,45 @@ async function datosSpotifyEmbed(url) {
 const claveScraper = (scraper) => `scraper:${scraper || 'auto'}`
 
 /**
- * Descarga de YouTube con aprendizaje: prueba los scrapers y las fuentes en el
- * orden que dejo el historial y baja al fondo los que fallan.
+ * Descarga con la API de GURA (proveedor principal): se queda con el primer
+ * resultado de la busqueda y baja el audio o el video.
+ * `estado.tarjeta` evita mandar la tarjeta dos veces si despues se usa el respaldo.
  */
-async function youtube(ctx, entrada, tipo) {
+async function youtubeGura(ctx, entrada, tipo, estado) {
+  const candidato = isUrl(entrada) ? { url: entrada } : await buscarYoutube(entrada)
+  const info = tipo === 'audio' ? await descargarAudio(candidato.url) : await descargarVideo(candidato.url)
+
+  const titulo = info.titulo || candidato.titulo || 'Video de YouTube'
+  const duracion = info.duracion || candidato.duracion
+
+  if (!estado.tarjeta) {
+    await tarjetaInfo(ctx, {
+      titulo,
+      canal: info.canal || candidato.canal,
+      duracion,
+      vistas: candidato.vistas,
+      thumbnail: info.thumbnail || candidato.thumbnail,
+      url: candidato.url,
+    }, tipo === 'audio' ? '🎵' : '🎬')
+    estado.tarjeta = true
+  }
+
+  const media = await downloadMedia(info.enlace, {
+    maxBytes: tipo === 'audio' ? LIMITE.audio : LIMITE.video,
+  })
+
+  if (tipo === 'audio') return await enviarAudio(ctx, media, titulo)
+  return await enviarVideoOAchivo(ctx, media, { titulo, duracion, caption: `🎬 *${titulo}*` })
+}
+
+/**
+ * Respaldo de YouTube con la API de YOSOYYO y aprendizaje: prueba los scrapers y
+ * las fuentes en el orden que dejo el historial y baja al fondo los que fallan.
+ */
+async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
   const candidatos = await candidatosYoutube(entrada)
   const fallos = []
-  let tarjetaEnviada = false
+  let tarjetaEnviada = estado.tarjeta
   const inicio = Date.now()
   const sinTiempo = () => Date.now() - inicio > 240_000
 
@@ -252,6 +286,7 @@ async function youtube(ctx, entrada, tipo) {
           url: candidato.url,
         }, tipo === 'audio' ? '🎵' : '🎬')
         tarjetaEnviada = true
+        estado.tarjeta = true
       }
 
       const enlaces = ordenarEnlaces(info, tipo)
@@ -287,6 +322,26 @@ async function youtube(ctx, entrada, tipo) {
       }
 
       anotarFallo(clave)
+    }
+  }
+
+  throw new Error(
+    `No se pudo descargar de YouTube, prueba otra vez en un momento.${fallos.length ? `\n${fallos[0]}` : ''}`,
+  )
+}
+
+/** Primero GURA; si falla, la API de YOSOYYO. */
+async function youtube(ctx, entrada, tipo) {
+  const estado = { tarjeta: false }
+  const fallos = []
+
+  for (const proveedor of ['gura', 'yosoyyo']) {
+    try {
+      if (proveedor === 'gura') await youtubeGura(ctx, entrada, tipo, estado)
+      else await youtubeYosoyyo(ctx, entrada, tipo, estado)
+      return
+    } catch (e) {
+      fallos.push(e.message)
     }
   }
 
