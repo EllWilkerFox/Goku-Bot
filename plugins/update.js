@@ -1,9 +1,10 @@
 // Plugin "Update": actualiza el bot desde el repositorio con git pull.
-//   .update -> git pull en la carpeta del proyecto
+//   .update -> git pull en la carpeta del proyecto y reinicio si hubo cambios
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { reiniciar } from '../lib/reinicio.js'
 
 const exec = promisify(execFile)
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -37,10 +38,15 @@ export default {
 
     await reply(
       [
-        upToDate ? '*Sin cambios.* Ya estas en la ultima version.' : '*Actualizado.* Reinicia el bot para aplicar los cambios.',
+        upToDate
+          ? '*Sin cambios.* Ya estas en la ultima version.'
+          : '*Actualizado.* Reiniciando para aplicar los cambios... 🐉',
         '',
         `\`\`\`${(out || 'git pull no devolvio salida').slice(0, MAX_OUTPUT)}\`\`\``,
       ].join('\n'),
     )
+
+    // Sin cambios no hace falta reiniciar
+    if (!upToDate) reiniciar('Actualizacion aplicada', { espera: 1500 })
   },
 }
