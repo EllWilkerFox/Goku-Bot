@@ -8,9 +8,13 @@
 //   .spotify <url>        -> audio de Spotify
 //   .descargas            -> lista de comandos
 import { apiGet, downloadMedia, downloadFirst } from '../lib/yosoyyo.js'
-import { buscarYoutube, descargarAudio, descargarVideo } from '../lib/gura.js'
+import { buscarYoutube, descargarAudio, descargarVideo, calentar } from '../lib/gura.js'
 import { downloadMediafire, esMediafire } from '../lib/mediafire.js'
 import { anotarExito, anotarFallo, ordenar } from '../lib/fuentes.js'
+
+// Despierta la API apenas carga el plugin: la primera busqueda no espera el
+// arranque de Render
+calentar()
 
 const MB = 1024 * 1024
 const LIMITE = { audio: 32 * MB, video: 96 * MB, imagen: 10 * MB, archivo: 100 * MB }
@@ -215,9 +219,20 @@ const claveScraper = (scraper) => `scraper:${scraper || 'auto'}`
  * `estado.tarjeta` evita mandar la tarjeta dos veces si despues se usa el respaldo.
  */
 async function youtubeGura(ctx, entrada, tipo, estado) {
-  const candidato = isUrl(entrada) ? { url: entrada } : await buscarYoutube(entrada)
-  const info = tipo === 'audio' ? await descargarAudio(candidato.url) : await descargarVideo(candidato.url)
+  const porUrl = isUrl(entrada)
+  const candidato = porUrl ? { url: entrada } : await buscarYoutube(entrada)
 
+  // Se pide la descarga y, sin esperarla, se manda la tarjeta con los datos de
+  // la busqueda: el usuario ve algo al instante
+  const descarga = tipo === 'audio' ? descargarAudio(candidato.url) : descargarVideo(candidato.url)
+  descarga.catch(() => {}) // el error se atiende abajo, esto evita un rechazo suelto
+
+  if (!porUrl && !estado.tarjeta) {
+    await tarjetaInfo(ctx, candidato, tipo === 'audio' ? '🎵' : '🎬')
+    estado.tarjeta = true
+  }
+
+  const info = await descarga
   const titulo = info.titulo || candidato.titulo || 'Video de YouTube'
   const duracion = info.duracion || candidato.duracion
 
