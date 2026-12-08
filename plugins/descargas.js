@@ -8,7 +8,7 @@
 //   .spotify <url>        -> audio de Spotify
 //   .descargas            -> lista de comandos
 import { apiGet, downloadMedia, downloadFirst } from '../lib/yosoyyo.js'
-import { buscarYoutube, descargarAudio, descargarVideo, calentar } from '../lib/gura.js'
+import { buscarYoutube, descargarAudio, descargarVideo, olvidarDescarga, calentar } from '../lib/gura.js'
 import { downloadMediafire, esMediafire } from '../lib/mediafire.js'
 import { anotarExito, anotarFallo, ordenar } from '../lib/fuentes.js'
 
@@ -224,7 +224,9 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
 
   // Se pide la descarga y, sin esperarla, se manda la tarjeta con los datos de
   // la busqueda: el usuario ve algo al instante
-  const descarga = tipo === 'audio' ? descargarAudio(candidato.url) : descargarVideo(candidato.url)
+  const pedirEnlace = () =>
+    tipo === 'audio' ? descargarAudio(candidato.url) : descargarVideo(candidato.url)
+  const descarga = pedirEnlace()
   descarga.catch(() => {}) // el error se atiende abajo, esto evita un rechazo suelto
 
   if (!porUrl && !estado.tarjeta) {
@@ -232,9 +234,9 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
     estado.tarjeta = true
   }
 
-  const info = await descarga
-  const titulo = info.titulo || candidato.titulo || 'Video de YouTube'
-  const duracion = info.duracion || candidato.duracion
+  let info = await descarga
+  let titulo = info.titulo || candidato.titulo || 'Video de YouTube'
+  let duracion = info.duracion || candidato.duracion
 
   if (!estado.tarjeta) {
     await tarjetaInfo(ctx, {
@@ -248,9 +250,22 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
     estado.tarjeta = true
   }
 
-  const media = await downloadMedia(info.enlace, {
-    maxBytes: tipo === 'audio' ? LIMITE.audio : LIMITE.video,
-  })
+  const limite = tipo === 'audio' ? LIMITE.audio : LIMITE.video
+  let media = null
+  try {
+    media = await downloadMedia(info.enlace, { maxBytes: limite })
+  } catch (primerError) {
+    // El enlace guardado en el cache pudo caducar: se pide uno nuevo, una vez
+    olvidarDescarga(candidato.url, tipo)
+    info = await pedirEnlace()
+    titulo = info.titulo || candidato.titulo || titulo
+    duracion = info.duracion || candidato.duracion || duracion
+    try {
+      media = await downloadMedia(info.enlace, { maxBytes: limite })
+    } catch {
+      throw primerError
+    }
+  }
 
   if (tipo === 'audio') return await enviarAudio(ctx, media, titulo)
   return await enviarVideoOAchivo(ctx, media, { titulo, duracion, caption: `🎬 *${titulo}*` })
