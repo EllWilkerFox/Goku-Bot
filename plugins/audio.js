@@ -4,6 +4,7 @@ import ytSearch from 'yt-search'
 const API_URL = 'https://api-wilker.onrender.com/api/download/ytmp3'
 const API_KEY = 'wilk_dvwilker2011v'
 const TIMEOUT = 60000
+const DESCARGA_TIMEOUT = 90000
 
 const cache = new Map()
 const CACHE_TTL = 5 * 60 * 1000
@@ -47,6 +48,20 @@ async function buscarEnYouTube(texto) {
   return videoId
 }
 
+async function descargarAudio(url) {
+  const res = await axios.get(url, {
+    responseType: 'arraybuffer',
+    timeout: DESCARGA_TIMEOUT,
+    maxContentLength: 100 * 1024 * 1024,
+    maxBodyLength: 100 * 1024 * 1024,
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+      Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8',
+    },
+  })
+  return Buffer.from(res.data)
+}
+
 export default {
   name: 'audio',
   commands: ['audio', 'mp3', 'ytmp3'],
@@ -70,17 +85,25 @@ export default {
       )
     }
 
-    const enviado = await sock.sendMessage(
-      chat,
-      { text: '🔎 *Buscando la canción...*' },
-      { quoted: m }
-    )
+    let enviado = null
+    try {
+      enviado = await sock.sendMessage(
+        chat,
+        { text: '🔎 *Buscando la canción...*' },
+        { quoted: m }
+      )
+    } catch {}
 
-    const editar = (nuevoTexto) =>
-      sock.sendMessage(chat, {
-        text: nuevoTexto,
-        edit: enviado.key,
-      })
+    const actualizar = async (nuevoTexto) => {
+      if (!enviado) return
+      try {
+        await sock.sendMessage(chat, { text: nuevoTexto, edit: enviado.key })
+      } catch {
+        try {
+          await sock.sendMessage(chat, { text: nuevoTexto })
+        } catch {}
+      }
+    }
 
     try {
       let consulta = null
@@ -96,10 +119,10 @@ export default {
         consulta = await buscarEnYouTube(texto)
       }
 
-      await editar(
+      await actualizar(
         directo
-          ? '⬇️ *Descargando audio...*'
-          : '⬇️ *Encontrado, descargando audio...*'
+          ? '⬇️ *Obteniendo enlace del audio...*'
+          : '⬇️ *Encontrado, obteniendo enlace...*'
       )
 
       const res = await axios.get(API_URL, {
@@ -119,9 +142,18 @@ export default {
         throw new Error('La API no devolvió un enlace de descarga.')
       }
 
+      await actualizar('📥 *Descargando audio...*')
+
+      const buffer = await descargarAudio(resultado.download_url)
+
+      if (!buffer?.length || buffer.length < 1000) {
+        throw new Error('El archivo descargado está vacío o corrupto.')
+      }
+
       const titulo = resultado.title || 'Audio de YouTube'
       const autor = resultado.uploader || null
       const duracion = formatearDuracion(resultado.duration)
+      const pesoMB = (buffer.length / 1024 / 1024).toFixed(2)
 
       const caption = [
         '🎵 *AUDIO DESCARGADO*',
@@ -131,6 +163,7 @@ export default {
         autor ? `┃ 👤 Autor: *${autor}*` : '',
         duracion ? `┃ ⏱️ Duración: *${duracion}*` : '',
         resultado.bitrate ? `┃ 🎚️ Calidad: *${resultado.bitrate}*` : '',
+        `┃ 📦 Peso: *${pesoMB} MB*`,
         '╰━━━━━━━━━━━━━━━━━━━⬣',
         '',
         '> Goku Bot ⚡',
@@ -141,7 +174,7 @@ export default {
       await sock.sendMessage(
         chat,
         {
-          audio: { url: resultado.download_url },
+          audio: buffer,
           mimetype: 'audio/mpeg',
           fileName: resultado.fileName || `${titulo}.mp3`,
           ptt: false,
@@ -149,22 +182,18 @@ export default {
         { quoted: m }
       )
 
-      await sock.sendMessage(chat, {
-        text: caption,
-        edit: enviado.key,
-      })
+      await actualizar(caption)
     } catch (e) {
       console.error('[audio]', e?.message || e)
-      await sock.sendMessage(chat, {
-        text: [
+      await actualizar(
+        [
           '❌ *NO SE PUDO DESCARGAR*',
           '',
           `┃ ${e.message || 'Error desconocido.'}`,
           '',
           '> Prueba con el nombre exacto, un enlace o un ID de YouTube.',
-        ].join('\n'),
-        edit: enviado.key,
-      })
+        ].join('\n')
+      )
     }
   },
 }
