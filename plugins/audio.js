@@ -1,17 +1,24 @@
 import axios from 'axios'
 
 const API_URL = 'https://api-wilker.onrender.com/api/download/ytmp3'
-const API_KEY = 'wilk_wilker2011v'
-const TIMEOUT = 60000
+const API_KEY = 'wilk_dvwilker2011v'
+const TIMEOUT = 90000
 
 function obtenerEnlaceYT(texto) {
   const match = texto.match(/(https?:\/\/)?(www\.)?(youtube\.com|youtu\.be)\/[^\s]+/i)
   return match ? match[0] : null
 }
 
+function formatearDuracion(seg) {
+  if (!seg || isNaN(seg)) return null
+  const m = Math.floor(seg / 60)
+  const s = seg % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
 export default {
   name: 'audio',
-  commands: ['audio', 'mp3a', 'ytmp3a'],
+  commands: ['audio', 'mp3', 'ytmp3'],
   category: 'download',
   description: 'Descarga el audio (MP3) de una canción de YouTube',
 
@@ -23,86 +30,68 @@ export default {
         [
           '🎵 *DESCARGAR AUDIO*',
           '',
-          'Uso: *.audio <nombre o enlace>*',
+          'Uso: *.audio <enlace o ID de YouTube>*',
           'Ejemplo:',
-          '┃ *.audio Bad Bunny Monaco*',
-          '┃ *.audio https://youtu.be/xxxxxxx*',
+          '┃ *.audio https://youtu.be/dQw4w9WgXcQ*',
+          '┃ *.audio n0nKRNAccKc*',
         ].join('\n')
       )
     }
 
-    const enlace = obtenerEnlaceYT(texto)
-    const consulta = enlace || texto
+    const consulta = obtenerEnlaceYT(texto) || texto
 
     try {
-      await reply('🔎 *Buscando la canción...*')
+      await reply('🔎 *Buscando y descargando audio...*')
 
-      let datos = null
-      let ultimoError = null
+      const res = await axios.get(API_URL, {
+        params: { apikey: API_KEY, url: consulta },
+        headers: {
+          'x-api-key': API_KEY,
+          'User-Agent': 'Mozilla/5.0',
+        },
+        timeout: TIMEOUT,
+        validateStatus: () => true,
+      })
 
-      for (const param of ['url', 'q', 'query']) {
-        try {
-          const res = await axios.get(API_URL, {
-            params: { apikey: API_KEY, [param]: consulta },
-            timeout: TIMEOUT,
-            headers: { 'User-Agent': 'Mozilla/5.0' },
-          })
-          if (res?.data) {
-            datos = res.data
-            break
-          }
-        } catch (e) {
-          ultimoError = e?.response?.data || e?.message
-        }
+      if (res.status !== 200 || !res.data?.status) {
+        const msg =
+          res.data?.message ||
+          res.data?.error ||
+          `HTTP ${res.status}`
+        throw new Error(msg)
       }
 
-      if (!datos) {
-        throw new Error(
-          typeof ultimoError === 'string'
-            ? ultimoError
-            : 'La API no respondió correctamente.'
-        )
+      const resultado = res.data.result
+
+      if (!resultado?.download_url) {
+        throw new Error('La API no devolvió un enlace de descarga.')
       }
 
-      const resultado = datos.result || datos.data || datos
-
-      const enlaceAudio =
-        resultado.download?.url ||
-        resultado.downloadUrl ||
-        resultado.url ||
-        resultado.mp3 ||
-        resultado.audio
-
-      const titulo =
-        resultado.title ||
-        resultado.titulo ||
-        resultado.name ||
-        'Audio de YouTube'
-
-      if (!enlaceAudio) {
-        throw new Error('La API no devolvió un enlace de audio válido.')
-      }
+      const titulo = resultado.title || 'Audio de YouTube'
+      const autor = resultado.uploader || null
+      const duracion = formatearDuracion(resultado.duration)
 
       const caption = [
         '🎵 *AUDIO DESCARGADO*',
         '',
         '╭━━━━━━━━━━━━━━━━━━━⬣',
         `┃ 🎧 Título: *${titulo}*`,
-        resultado.author || resultado.artista || resultado.channel
-          ? `┃ 👤 Autor: *${resultado.author || resultado.channel}*`
-          : '',
-        resultado.duration || resultado.duracion
-          ? `┃ ⏱️ Duración: *${resultado.duration || resultado.duracion}*`
-          : '',
+        autor ? `┃ 👤 Autor: *${autor}*` : '',
+        duracion ? `┃ ⏱️ Duración: *${duracion}*` : '',
+        resultado.bitrate ? `┃ 🎚️ Calidad: *${resultado.bitrate}*` : '',
         '╰━━━━━━━━━━━━━━━━━━━⬣',
-      ].filter(Boolean).join('\n')
+        '',
+        '> Goku Bot ⚡',
+      ]
+        .filter(Boolean)
+        .join('\n')
 
       await sock.sendMessage(
         chat,
         {
-          audio: { url: enlaceAudio },
+          audio: { url: resultado.download_url },
           mimetype: 'audio/mpeg',
-          fileName: `${titulo.replace(/[^\w\s.-]/g, '')}.mp3`,
+          fileName: resultado.fileName || `${titulo}.mp3`,
           ptt: false,
         },
         { quoted: m }
@@ -117,7 +106,7 @@ export default {
           '',
           `┃ ${e.message || 'Error desconocido.'}`,
           '',
-          '> Verifica el nombre o usa un enlace directo de YouTube.',
+          '> Envía el enlace o ID del video de YouTube.',
         ].join('\n')
       )
     }
