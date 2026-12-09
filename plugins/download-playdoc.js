@@ -37,16 +37,18 @@ function formatearDuracion(seg) {
 async function buscarEnYouTube(texto) {
   const key = texto.toLowerCase().trim()
   const ahora = Date.now()
-
   const enCache = cache.get(key)
   if (enCache && ahora - enCache.ts < CACHE_TTL) return enCache.videoId
-
   const r = await ytSearch(texto)
   if (!r?.videos?.length) throw new Error('No se encontró ninguna canción con ese nombre.')
-
   const videoId = r.videos[0].videoId
   cache.set(key, { videoId, ts: ahora })
   return videoId
+}
+
+const HEADERS_API = {
+  'x-api-key': API_KEY,
+  'User-Agent': 'Mozilla/5.0',
 }
 
 async function descargarAudio(url, dest) {
@@ -55,7 +57,7 @@ async function descargarAudio(url, dest) {
     timeout: DESCARGA_TIMEOUT,
     maxContentLength: 200 * 1024 * 1024,
     headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36',
+      ...HEADERS_API,
       Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8',
       'Accept-Encoding': 'identity',
     },
@@ -84,10 +86,10 @@ async function descargarPortada(url, dest) {
 }
 
 export default {
-  name: 'play',
-  commands: ['play', 'playdoc', 'playdoc', 'play doc'],
+  name: 'playdoc',
+  commands: ['playd', 'playdoc', 'playdocumen'],
   category: 'download',
-  description: 'Descarga el audio (MP3) de YouTube con portada',
+  description: 'Descarga audio en doc (MP3) de YouTube con portada',
 
   async run({ sock, chat, m, reply, args }) {
     const texto = (args || []).join(' ').trim()
@@ -100,9 +102,9 @@ export default {
           'Uso: *.play <nombre, enlace o ID>*',
           '',
           'Ejemplo:',
-          '┃ *.play hola remix*',
+          '┃ *.playdocumen hola remix*',
           '┃ *.playdoc https://youtu.be/dQw4w9WgXcQ*',
-          '┃ *.play n0nKRNAccKc*',
+          '┃ *.playd n0nKRNAccKc*',
         ].join('\n')
       )
     }
@@ -152,13 +154,13 @@ export default {
 
       const res = await axios.get(API_URL, {
         params: { apikey: API_KEY, url: consulta },
-        headers: { 'User-Agent': 'Mozilla/5.0' },
+        headers: HEADERS_API,
         timeout: TIMEOUT,
         validateStatus: () => true,
       })
 
       if (res.status !== 200 || !res.data?.status) {
-        const msg = res.data?.message || res.data?.error || `HTTP ${res.status}`
+        const msg = res.data?.error || res.data?.message || `HTTP ${res.status}`
         throw new Error(msg)
       }
 
@@ -167,7 +169,7 @@ export default {
         throw new Error('La API no devolvió un enlace de descarga.')
       }
 
-      await actualizar('📥 *Descargando audio...*')
+      await actualizar('📥 *Descargando audio documento...*')
 
       const archivoAudio = tmp('.mp3')
       const archivoPortada = tmp('.jpg')
@@ -188,13 +190,13 @@ export default {
       const caption = [
         '🎵 *AUDIO DESCARGADO*',
         '',
-        '╭━━━━━━━━━━━━━━━⬣',
+        '╭━━━━━━━━━━━━━━━━━━━⬣',
         `┃ 🎧 Título: *${titulo}*`,
         autor ? `┃ 👤 Autor: *${autor}*` : '',
         duracion ? `┃ ⏱️ Duración: *${duracion}*` : '',
         resultado.bitrate ? `┃ 🎚️ Calidad: *${resultado.bitrate}*` : '',
         `┃ 📦 Peso: *${pesoMB} MB*`,
-        '╰━━━━━━━━━━━━━━━⬣',
+        '╰━━━━━━━━━━━━━━━━━━━⬣',
         '',
         '> Goku Bot ⚡',
       ]
