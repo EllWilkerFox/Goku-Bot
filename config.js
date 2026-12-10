@@ -1,7 +1,9 @@
 // -------------------------------------------------------------
 //  config.js - todo lo configurable del bot vive aqui
 // -------------------------------------------------------------
-export default {
+import { applySettings } from './lib/settings.js'
+
+const config = {
   // -- Identidad ----------------------------------------------
   botName: '🐉 Goku Bot 🐉',
 
@@ -69,3 +71,8 @@ export default {
     mainOnly: 'Este comando solo esta disponible en el bot principal.',
   },
 }
+
+// Aplica lo que el dueno cambio con .setprefix y .setname (database/settings.json)
+applySettings(config)
+
+export default config
