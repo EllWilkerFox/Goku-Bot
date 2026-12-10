@@ -9,15 +9,18 @@ export default {
 
   async run({ reply }) {
     const r = await reloadPlugins()
-    return reply(
-      [
-        '♻️ *PLUGINS RECARGADOS*',
-        '',
-        `┃ Archivos: *${r.archivos}*`,
-        `┃ Cargados: *${r.cargados}*`,
-        '',
-        '> Los cambios de plugins ya estan activos.',
-      ].join('\n')
-    )
+    const lineas = [
+      '♻️ *PLUGINS RECARGADOS*',
+      '',
+      `┃ ✅ Cargados: *${r.cargados}*`,
+      `┃ ❌ Errores: *${r.errores.length}*`,
+    ]
+    if (r.errores.length) {
+      lineas.push('')
+      for (const e of r.errores.slice(0, 10)) lineas.push(`┃ ${e}`)
+      if (r.errores.length > 10) lineas.push(`┃ ... y ${r.errores.length - 10} mas`)
+    }
+    lineas.push('', '> Los cambios de plugins ya estan activos.')
+    return reply(lineas.join('\n'))
   },
 }
