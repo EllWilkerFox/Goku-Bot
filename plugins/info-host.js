@@ -1,7 +1,7 @@
 // Plugin "infohost": datos reales del servidor y del panel donde corre el bot.
 import os from 'node:os'
 import { formatUptime } from '../lib/utils.js'
-import { startedAt, detectHost, distroName, memoryLimit } from '../lib/host.js'
+import { startedAt, detectHost, distroName, memoryInfo } from '../lib/host.js'
 
 export default {
   name: 'infohost',
@@ -11,9 +11,7 @@ export default {
 
   async run({ reply, config }) {
     const mb = (n) => `${(n / 1048576).toFixed(0)} MB`
-    const total = memoryLimit()
-    const libre = os.freemem()
-    const usado = total - libre
+    const ram = memoryInfo()
     const host = detectHost(config.host)
     const fecha = new Date(startedAt).toLocaleString('es-ES', {
       day: '2-digit',
@@ -36,7 +34,9 @@ export default {
       `┃ 💻 Sistema: *${distroName()}*`,
       `┃ 🧩 Arquitectura: *${os.arch()}*`,
       `┃ ⚙️ Nucleos: *${os.cpus().length}*`,
-      `┃ 🧠 RAM: *${mb(usado > 0 ? usado : 0)} / ${mb(total)}*`,
+      `┃ 🧠 RAM en uso: *${mb(ram.used)} (${ram.pct.toFixed(1)}%)*`,
+      `┃ 🟩 RAM libre: *${mb(ram.free)}*`,
+      `┃ 📦 RAM total: *${mb(ram.limit)}*`,
       `┃ 🟢 Node: *${process.version}*`,
       '',
       `┃ ⏰ Bot encendido: *${fecha}*`,
