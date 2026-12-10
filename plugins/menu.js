@@ -1,6 +1,27 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { getPlugins } from '../lib/plugins.js'
 import { countSubbots } from '../lib/subbots.js'
-import { formatUptime, pick, toMedia } from '../lib/utils.js'
+import { formatUptime, pick } from '../lib/utils.js'
+
+const cache = new Map()
+
+async function cargarMedia(src) {
+  const guardado = cache.get(src)
+  if (guardado) return guardado
+
+  let bytes
+  if (/^https?:\/\//i.test(src)) {
+    const res = await fetch(src, { signal: AbortSignal.timeout(8000) })
+    if (!res.ok) throw new Error('no se pudo descargar el medio')
+    bytes = Buffer.from(await res.arrayBuffer())
+  } else {
+    bytes = fs.readFileSync(path.resolve(src))
+  }
+
+  cache.set(src, bytes)
+  return bytes
+}
 
 const CATEGORY_ORDER = [
   'general',
@@ -124,7 +145,8 @@ export default {
     const ext = String(src).split('?')[0].split('.').pop().toLowerCase()
     const isVideo = ['mp4', 'mov', 'webm', 'mkv', '3gp'].includes(ext)
     try {
-      await reply(isVideo ? { video: toMedia(src), caption } : { image: toMedia(src), caption })
+      const bytes = await cargarMedia(src)
+      await reply(isVideo ? { video: bytes, caption } : { image: bytes, caption })
     } catch {
       await reply(caption)
     }

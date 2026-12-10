@@ -47,7 +47,8 @@ const config = {
     //   imagen -> .jpg .jpeg .png .webp .gif
     //   video  -> .mp4 .mov .webm .mkv .3gp
     // Dejalo vacio [] para enviar el menu solo en texto.
-    media: ['https://files.catbox.moe/0t63c5.jpg'],
+    // Usa un archivo local y liviano: un link pesado hace lento el menu.
+    media: ['./media/menu.jpg'],
     footer: '(c) 🐉 Goku Bot 🐉',
   },
 
