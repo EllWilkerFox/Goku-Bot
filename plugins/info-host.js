@@ -24,12 +24,9 @@ export default {
     const lineas = [
       '🖥️ *SERVIDOR*',
       '',
-      `┃ 🏠 Host: *${host.name}*`,
       `┃ 🎛️ Panel: *${host.panel}*`,
-      `┃ 🗄️ Servidor: *${host.server}*`,
     ]
     if (host.region) lineas.push(`┃ 📍 Region: *${host.region}*`)
-    if (host.ip) lineas.push(`┃ 🌐 IP: *${host.ip}*`)
     lineas.push(
       `┃ 💻 Sistema: *${distroName()}*`,
       `┃ 🧩 Arquitectura: *${os.arch()}*`,
