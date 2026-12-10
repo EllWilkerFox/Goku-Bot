@@ -27,6 +27,7 @@ async function cargarMedia(src) {
 
 const CATEGORY_ORDER = [
   'general',
+  'grupo',
   'info',
   'tools',
   'download',
@@ -44,6 +45,7 @@ const CATEGORY_ORDER = [
 
 const CATEGORY_ICONS = {
   general: '📌',
+  grupo: '👥',
   info: 'ℹ️',
   tools: '🧰',
   download: '📥',

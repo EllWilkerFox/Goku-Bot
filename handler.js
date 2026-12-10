@@ -4,6 +4,7 @@ import { findCommand } from './lib/plugins.js'
 import { logMessage, logError } from './lib/logger.js'
 import { onlyDigits } from './lib/utils.js'
 import { responderGoku, mensajeCreador } from './lib/goku-ia.js'
+import { revisarGrupo } from './lib/groupGuard.js'
 
 const isPnJid = (jid) => typeof jid === 'string' && jid.endsWith('@s.whatsapp.net')
 
@@ -73,6 +74,15 @@ export async function handler(sock, m) {
     sock.sendMessage(chat, typeof content === 'string' ? { text: content } : content, { quoted: m, ...opts })
 
   const prefix = config.prefixes.find((p) => text.startsWith(p))
+  const isOwner = Boolean(m.key.fromMe) || config.owners.some((o) => o === senderNumber || o === senderId)
+
+  if (isGroup && !prefix) {
+    try {
+      if (await revisarGrupo({ sock, m, chat, text, sender, isOwner })) return
+    } catch (e) {
+      logError({ id: sock.botId ?? 'bot', where: 'antilink/antispam', error: e })
+    }
+  }
 
   if (!prefix) {
     const suelto = text.trim()
@@ -106,8 +116,6 @@ export async function handler(sock, m) {
   if (!command) return
   const plugin = findCommand(command)
   if (!plugin) return
-
-  const isOwner = Boolean(m.key.fromMe) || config.owners.some((o) => o === senderNumber || o === senderId)
 
   const deny = (msg) => sock.sendMessage(chat, { text: msg }, { quoted: m })
   if (plugin.ownerOnly && !isOwner) return deny(config.messages.ownerOnly)
