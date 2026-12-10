@@ -1,4 +1,3 @@
-// Plugin "misdatos": datos del usuario que escribe el comando.
 export default {
   name: 'misdatos',
   commands: ['misdatos', 'yo', 'mydata'],

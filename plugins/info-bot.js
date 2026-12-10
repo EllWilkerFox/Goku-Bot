@@ -1,4 +1,3 @@
-// Plugin "infobot": resumen del estado del bot.
 import { getPlugins } from '../lib/plugins.js'
 import { countSubbots } from '../lib/subbots.js'
 import { formatUptime } from '../lib/utils.js'

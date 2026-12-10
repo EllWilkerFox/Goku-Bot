@@ -1,6 +1,3 @@
-// Plugin "rich": catalogo de TODOS los tipos de mensaje de WhatsApp.
-//   .rich        -> lista de estilos disponibles
-//   .rich <n>    -> envia el estilo n (ej: .rich 10)
 import crypto from 'node:crypto'
 import * as WA from '@whiskeysockets/baileys'
 import { countSubbots } from '../lib/subbots.js'
@@ -11,14 +8,12 @@ const TICK = '```'
 
 const json = (o) => JSON.stringify(o)
 
-/** Clase del fork (Button, Carousel, AIRich...); si no existe, error claro. */
 function need(name) {
   const C = WA[name]
   if (!C) throw new Error(`Tu version de Baileys no trae "${name}". Actualiza el paquete.`)
   return C
 }
 
-/** Variables que usan todos los estilos. */
 function vars(ctx) {
   return {
     bot: ctx.config.botName,
@@ -29,7 +24,6 @@ function vars(ctx) {
   }
 }
 
-/** Envia contenido crudo (proto) citando el mensaje y esperando el upload. */
 async function relay(ctx, content) {
   const generate = WA.generateWAMessageFromContent
   if (typeof generate !== 'function') throw new Error('Tu version de Baileys no exporta generateWAMessageFromContent')
@@ -42,7 +36,6 @@ async function relay(ctx, content) {
   return msg
 }
 
-/** Envia un mensaje con medios; si WhatsApp rechaza la subida, reintenta una vez. */
 async function sendMedia(ctx, content) {
   try {
     return await ctx.reply(content)
@@ -54,11 +47,6 @@ async function sendMedia(ctx, content) {
   }
 }
 
-/**
- * Mensaje interactivo en el formato que entiende este fork:
- * `title` es el texto del cuerpo, `header` el titulo, `footer` el pie y
- * `buttons` la lista de botones (quick_reply, single_select, cta_*).
- */
 function interactive(ctx, { header, title, buttons }) {
   return ctx.reply({
     interactiveMessage: {
@@ -71,7 +59,6 @@ function interactive(ctx, { header, title, buttons }) {
 }
 
 const STYLES = [
-  // ---------------------------------------------------------------- basicos
   {
     id: 1,
     group: 'Basicos',
@@ -209,7 +196,6 @@ const STYLES = [
     },
   },
 
-  // ------------------------------------------------------------ interactivos
   {
     id: 10,
     group: 'Interactivos',
@@ -315,7 +301,6 @@ const STYLES = [
     },
   },
 
-  // --------------------------------------------------------------- especiales
   {
     id: 15,
     group: 'Especiales',
@@ -632,7 +617,6 @@ const STYLES = [
     },
   },
 
-  // ------------------------------------------------------------------ modded
   {
     id: 28,
     group: 'Modded (fork)',

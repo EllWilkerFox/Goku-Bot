@@ -1,5 +1,3 @@
-// Plugin "setname": cambia el nombre del bot (solo el dueno).
-//   .setname Goku Bot  -> el menu y otros textos usan el nuevo nombre
 import { writeSettings } from '../lib/settings.js'
 
 export default {

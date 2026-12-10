@@ -1,5 +1,3 @@
-// Plugin "contar": cuenta letras, palabras y lineas de un texto.
-//   .contar Hola mundo
 export default {
   name: 'contar',
   commands: ['contar', 'count'],

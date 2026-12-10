@@ -1,5 +1,3 @@
-// Plugin "calc": calculadora simple y segura.
-//   .calc 2+2*3   -> 8
 const PERMITIDO = /^[\d\s+\-*/().%^]+$/
 
 export default {

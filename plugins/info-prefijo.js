@@ -1,4 +1,3 @@
-// Plugin "prefijo": muestra el prefijo actual y como usarlo.
 export default {
   name: 'prefijo',
   commands: ['prefijo', 'prefijos'],

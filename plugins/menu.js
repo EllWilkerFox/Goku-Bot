@@ -73,8 +73,6 @@ export default {
       const rows = list
         .sort((a, b) => a.commands[0].localeCompare(b.commands[0]))
         .flatMap((p) => {
-          // Si el plugin trae una descripcion por comando, cada comando va en
-          // su propia linea con su texto. Si no, se listan juntos como antes.
           const propias = p.descriptions ?? {}
           const tienePropias = p.commands.some((c) => propias[c])
           if (tienePropias) {

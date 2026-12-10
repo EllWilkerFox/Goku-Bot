@@ -19,7 +19,6 @@ export default {
       `Sesion: *${isSubbot ? 'Subbot' : 'Bot principal'}*`,
     ].join('\n')
 
-    // Edita el mensaje "Calculando..."; si falla, manda uno nuevo
     await sock.sendMessage(chat, { text, edit: sent.key }).catch(() => reply(text))
   },
 }

@@ -1,41 +1,22 @@
-// Plugin "Descargas": comandos de descarga.
-//   .play <texto | url>   -> tarjeta con los datos y audio de YouTube
-//   .play2 <texto | url>  -> igual pero con video (los largos van como documento)
-//   YouTube usa como proveedor principal la API de GURA y, si falla, la de YOSOYYO.
-//   .ig <url>             -> foto o video de Instagram
-//   .fb <url>             -> video de Facebook
-//   .mf <url>             -> archivo de MediaFire (scraper propio)
-//   .spotify <url>        -> audio de Spotify
-//   .descargas            -> lista de comandos
 import { apiGet, downloadMedia, downloadFirst } from '../lib/yosoyyo.js'
 import { buscarYoutube, descargarAudio, descargarVideo, olvidarDescarga, calentar } from '../lib/gura.js'
 import { downloadMediafire, esMediafire } from '../lib/mediafire.js'
 import { anotarExito, anotarFallo, ordenar } from '../lib/fuentes.js'
 
-// Despierta la API apenas carga el plugin: la primera busqueda no espera el
-// arranque de Render
 calentar()
 
 const MB = 1024 * 1024
 const GB = 1024 * MB
 
-// El audio no tiene limite de peso ni de duracion; el video llega hasta los 2 GB
-// que acepta WhatsApp como documento
 const LIMITE = { audio: Infinity, video: 2 * GB, imagen: 10 * MB, archivo: 100 * MB }
 
-// Un video mas largo o mas pesado que esto se manda como documento
 const VIDEO_DOC_SEGUNDOS = 5 * 60
 const VIDEO_DOC_BYTES = 60 * MB
 
-// Scrapers que acepta la API: '' es el automatico
 const SCRAPERS = ['', 'ytmp3sc', 'cnv']
 
 const isUrl = (s) => /^https?:\/\//i.test(s)
 
-/**
- * Deja el enlace de Instagram en su forma limpia: sin ?igsh=, utm ni /reels/.
- * La API falla menos con esta forma.
- */
 function normalizarIg(texto) {
   const original = String(texto).trim()
   try {
@@ -68,14 +49,12 @@ function extDeMime(mime) {
   return 'mp3'
 }
 
-/** "3:33" o "1:01:26" -> segundos */
 function segundos(duracion) {
   const partes = String(duracion ?? '').split(':').map(Number)
   if (!partes.length || partes.some((n) => Number.isNaN(n))) return 0
   return partes.reduce((total, n) => total * 60 + n, 0)
 }
 
-/** De un enlace de googlevideo saca el itag y el mime (audio/mp4, video/mp4...) */
 function etiqueta(url) {
   try {
     const p = new URL(url).searchParams
@@ -85,10 +64,6 @@ function etiqueta(url) {
   }
 }
 
-/**
- * El archivo bajado vive en disco: se le pasa la ruta a Baileys y el mismo lo
- * lee por partes, sin cargarlo entero en memoria.
- */
 const desdeDisco = (media) => ({ url: media.path })
 
 async function enviarAudio(ctx, media, titulo) {
@@ -105,7 +80,6 @@ async function enviarAudio(ctx, media, titulo) {
   }
 }
 
-/** Envia el video; si dura o pesa demasiado, lo manda como documento. */
 export async function enviarVideoOAchivo(ctx, media, { titulo, duracion, caption }) {
   const porTiempo = segundos(duracion) > VIDEO_DOC_SEGUNDOS
   const porPeso = media.size > VIDEO_DOC_BYTES
@@ -134,7 +108,6 @@ export async function enviarVideoOAchivo(ctx, media, { titulo, duracion, caption
   }
 }
 
-/** Tarjeta con imagen y datos de lo que se esta descargando. */
 async function tarjetaInfo(ctx, datos, icono = '🎵') {
   const texto = [
     `${icono} *${datos.titulo}*`,
@@ -154,12 +127,10 @@ async function tarjetaInfo(ctx, datos, icono = '🎵') {
   }
 }
 
-/** Candidatos a descargar: lo que devuelve la busqueda o el link que mandaron. */
 async function candidatosYoutube(entrada) {
   if (isUrl(entrada)) return [{ url: entrada }]
 
   const busqueda = await apiGet('/api/ytsearch', { q: entrada })
-  // El endpoint devuelve un arreglo (o { result: [...] } segun la version)
   const lista = Array.isArray(busqueda) ? busqueda : (busqueda?.result ?? [])
   const candidatos = lista
     .filter((v) => v?.videoUrl)
@@ -177,10 +148,6 @@ async function candidatosYoutube(entrada) {
   return candidatos
 }
 
-/**
- * Ordena los enlaces de la API: primero el formato pedido y, dentro de eso,
- * las fuentes que mejor respondieron segun el aprendizaje.
- */
 function ordenarEnlaces(info, tipo) {
   const lista = (info?.results ?? []).filter((r) => r?.download)
   const fuentes = [...new Set(lista.map((r) => `fuente:${r.source ?? 'desconocida'}`))]
@@ -195,7 +162,6 @@ function ordenarEnlaces(info, tipo) {
       if (mime.startsWith('audio/')) return 2
       return 5
     }
-    // Videos con audio incluido: 22 (720p) y 18 (360p)
     if (itag === '22') return 0
     if (itag === '18') return 1
     if (itag === '59' || itag === '17') return 2
@@ -206,11 +172,6 @@ function ordenarEnlaces(info, tipo) {
   return lista.sort((a, b) => pesoFormato(a) - pesoFormato(b) || pesoFuente(a) - pesoFuente(b))
 }
 
-/**
- * Saca cancion y artista del embed publico de Spotify, que viene con
- * <title>Cancion - Artista | Spotify</title>. Sirve de respaldo cuando la API
- * devuelve dl:null.
- */
 async function datosSpotifyEmbed(url) {
   const id = String(url).match(/track\/([A-Za-z0-9]+)/)?.[1]
   if (!id) return null
@@ -232,28 +193,16 @@ async function datosSpotifyEmbed(url) {
 
 const claveScraper = (scraper) => `scraper:${scraper || 'auto'}`
 
-/**
- * Descarga con la API de GURA (proveedor principal).
- *
- * Con un link de YouTube se le pasa tal cual a la API de descarga y, apenas
- * devuelve el enlace, el archivo empieza a bajarse; la tarjeta se manda
- * despues, mientras la descarga ya esta en marcha. Sin link primero se busca y
- * se usa el primer resultado.
- *
- * `estado.tarjeta` evita mandar la tarjeta dos veces si despues se usa el respaldo.
- */
 async function youtubeGura(ctx, entrada, tipo, estado) {
   const porUrl = isUrl(entrada)
   const icono = tipo === 'audio' ? '🎵' : '🎬'
   const candidato = porUrl ? { url: entrada } : await buscarYoutube(entrada)
 
-  // El link va derecho a la API de descarga
   const pedirEnlace = () =>
     tipo === 'audio' ? descargarAudio(candidato.url) : descargarVideo(candidato.url)
   const descarga = pedirEnlace()
-  descarga.catch(() => {}) // el error se atiende abajo, esto evita un rechazo suelto
+  descarga.catch(() => {})
 
-  // Con datos de la busqueda la tarjeta sale al instante, sin esperar la API
   if (!porUrl && !estado.tarjeta) {
     await tarjetaInfo(ctx, candidato, icono)
     estado.tarjeta = true
@@ -262,7 +211,6 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
   let info = await descarga
   const limite = tipo === 'audio' ? LIMITE.audio : LIMITE.video
 
-  // La descarga del archivo arranca ya; la tarjeta deja de ser prioridad
   let descargaMedia = downloadMedia(info.enlace, { maxBytes: limite })
   descargaMedia.catch(() => {})
 
@@ -285,10 +233,8 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
   try {
     media = await descargaMedia
   } catch (primerError) {
-    // Si lo que fallo fue el peso, otro enlace da el mismo problema
     if (/el limite es/i.test(primerError.message)) throw primerError
 
-    // El enlace guardado en el cache pudo caducar: se pide uno nuevo, una vez
     olvidarDescarga(candidato.url, tipo)
     info = await pedirEnlace()
     titulo = info.titulo || candidato.titulo || titulo
@@ -304,10 +250,6 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
   return await enviarVideoOAchivo(ctx, media, { titulo, duracion, caption: `🎬 *${titulo}*` })
 }
 
-/**
- * Respaldo de YouTube con la API de YOSOYYO y aprendizaje: prueba los scrapers y
- * las fuentes en el orden que dejo el historial y baja al fondo los que fallan.
- */
 async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
   const candidatos = await candidatosYoutube(entrada)
   const fallos = []
@@ -334,7 +276,6 @@ async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
         continue
       }
 
-      // La API a veces devuelve un titulo generico: se prefiere el de la busqueda
       const generico = !info?.title || /^youtube video$/i.test(info.title)
       const titulo = (generico ? candidato.titulo || info?.title : info.title) || 'Video de YouTube'
       const duracion = info?.duration || candidato.duracion
@@ -359,7 +300,6 @@ async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
         continue
       }
 
-      // Pocos intentos: cada enlace que falla cuesta tiempo
       for (const enlace of enlaces.slice(0, tipo === 'audio' ? 4 : 3)) {
         let media = null
         try {
@@ -372,7 +312,6 @@ async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
           continue
         }
 
-        // Sirvio: este scraper y esta fuente suben en la lista
         anotarExito(clave)
         anotarExito(`fuente:${enlace.source ?? 'desconocida'}`)
 
@@ -393,7 +332,6 @@ async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
   )
 }
 
-/** Primero GURA; si falla, la API de YOSOYYO. */
 async function youtube(ctx, entrada, tipo) {
   const estado = { tarjeta: false }
   const fallos = []
@@ -419,7 +357,6 @@ export default {
   category: 'download',
   description: 'Descarga audio y video de YouTube, Instagram, Facebook, MediaFire y Spotify',
 
-  // Cada comando con su propia descripcion para el menu
   descriptions: {
     play: 'audio de YouTube',
     mp3: 'igual que play',
@@ -462,9 +399,6 @@ export default {
       if (command === 'ig' || command === 'instagram') {
         if (!isUrl(text)) throw new Error('Manda un enlace de Instagram.')
 
-        // /api/instagram responde intermitente con links validos (a veces el
-        // mismo link falla y al rato sirve): se reintenta con el link
-        // normalizado y, de ultimo, con el que mandaron.
         const limpio = normalizarIg(text)
         const intentos = limpio === text ? [limpio, limpio, limpio] : [limpio, limpio, limpio, text]
         let info = null
@@ -480,7 +414,6 @@ export default {
         }
         if (!info) throw new Error(ultimoError?.message || 'No se encontro contenido en ese enlace.')
 
-        // La API devuelve { title, username, media: [{ type, url }] }
         const items = (info?.media ?? info?.items ?? [])
           .map((m) => ({
             tipo: m?.type === 'video' ? 'video' : 'imagen',
@@ -511,8 +444,6 @@ export default {
       if (command === 'fb' || command === 'facebook') {
         if (!isUrl(text)) throw new Error('Manda un enlace de Facebook.')
         const info = await apiGet('/api/facebook', { url: text })
-        // El endpoint real devuelve { title, media: { video_hd, video_sd } }; la
-        // documentacion habla de links.HD/SD, asi que se aceptan los dos formatos.
         const enlaces = [
           info?.links?.HD,
           info?.media?.video_hd,
@@ -521,7 +452,6 @@ export default {
         ].filter((u) => u && u !== 'null')
         if (!enlaces.length) throw new Error('No se encontro video en ese enlace.')
 
-        // A veces el titulo viene vacio o como "Sin titulo"
         const titulo = String(info?.title ?? info?.info?.title ?? '').trim()
         const caption = `🎬 *${/^(sin t[ií]tulo|)$/i.test(titulo) ? 'Facebook' : titulo}*`
 
@@ -553,7 +483,6 @@ export default {
         try {
           info = await apiGet('/api/spotifydl', { url: text })
         } catch {
-          // La API puede fallar; se intenta el respaldo de abajo
         }
 
         if (info?.dl) {
@@ -566,8 +495,6 @@ export default {
           )
         }
 
-        // Respaldo: /api/spotifydl devuelve dl:null casi siempre, asi que se saca
-        // el nombre de la cancion del embed de Spotify y se baja de YouTube.
         const track = await datosSpotifyEmbed(text)
         if (track) return await youtube(ctx, [track.cancion, track.artista].filter(Boolean).join(' '), 'audio')
 

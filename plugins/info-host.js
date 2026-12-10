@@ -1,4 +1,3 @@
-// Plugin "infohost": datos reales del servidor y del panel donde corre el bot.
 import os from 'node:os'
 import { formatUptime } from '../lib/utils.js'
 import { startedAt, detectHost, distroName, memoryInfo } from '../lib/host.js'

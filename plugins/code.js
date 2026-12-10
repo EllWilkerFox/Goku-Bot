@@ -1,8 +1,3 @@
-// Plugin "Code": conviertete en subbot con un codigo de vinculacion de 8 caracteres.
-//   .code              -> subbot con TU numero
-//   .code 573001234567 -> subbot con ese numero
-//   .code stop [num]   -> desvincula y borra el subbot
-//   .code list         -> (dueno) lista los subbots activos
 import { createSubbot, stopSubbot, listSubbots } from '../lib/subbots.js'
 import { onlyDigits } from '../lib/utils.js'
 
@@ -26,7 +21,6 @@ export default {
 
     const sub = args[0]?.toLowerCase()
 
-    // -- .code list --
     if (sub === 'list') {
       if (!isOwner) return reply(config.messages.ownerOnly)
       const list = listSubbots()
@@ -34,7 +28,6 @@ export default {
       return reply(`*Subbots (${list.length})*\n` + list.map((s) => `- ${s.id} - ${s.status}`).join('\n'))
     }
 
-    // -- .code stop [numero] --
     if (sub === 'stop') {
       const target = onlyDigits(args[1]) || senderNumber
       if (!target) return reply(`Indica el numero: ${prefix}code stop 573001234567`)
@@ -42,11 +35,9 @@ export default {
       return reply(stopSubbot(target) ? `Subbot *${target}* eliminado.` : 'No encontre un subbot con ese numero.')
     }
 
-    // -- .code [numero] --
     const target = onlyDigits(args[0]) || senderNumber
     if (!target) return reply(`No pude detectar tu numero. Usa: ${prefix}code 573001234567`)
 
-    // El socket principal puede reconectarse; siempre se pide el actual a traves de ctrl
     const say = (text) => sock.ctrl.sock?.sendMessage(chat, { text }).catch(() => {})
 
     await reply('Generando tu codigo...')

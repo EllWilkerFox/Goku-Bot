@@ -1,5 +1,3 @@
-// Plugin "broadcast": manda un aviso a todos los grupos donde esta el bot.
-//   .broadcast <texto>  -> solo el dueno
 import { sleep } from '../lib/utils.js'
 
 export default {
@@ -36,7 +34,7 @@ export default {
       } catch {
         fallos++
       }
-      await sleep(1200) // pausa para no saturar WhatsApp
+      await sleep(1200)
     }
 
     return reply(

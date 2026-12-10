@@ -1,5 +1,3 @@
-// Plugin "json": valida y formatea JSON.
-//   .json {"a":1,"b":[2,3]}
 export default {
   name: 'json',
   commands: ['json', 'formatjson'],

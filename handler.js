@@ -1,4 +1,3 @@
-// handler.js - recibe cada mensaje, lo muestra en consola, detecta el comando y ejecuta el plugin.
 import { normalizeMessageContent, jidNormalizedUser } from '@whiskeysockets/baileys'
 import config from './config.js'
 import { findCommand } from './lib/plugins.js'
@@ -7,7 +6,6 @@ import { onlyDigits } from './lib/utils.js'
 
 const isPnJid = (jid) => typeof jid === 'string' && jid.endsWith('@s.whatsapp.net')
 
-/** Boton de un mensaje interactivo (native flow) -> id del comando */
 function nativeFlowId(interactiveResponse) {
   const raw = interactiveResponse?.nativeFlowResponseMessage?.paramsJson
   if (!raw) return undefined
@@ -35,7 +33,6 @@ function getText(message) {
   )
 }
 
-/** Nombre del tipo de mensaje (conversation, imageMessage, ...) */
 function getType(message) {
   const c = normalizeMessageContent(message)
   return c ? Object.keys(c)[0] ?? 'desconocido' : 'desconocido'
@@ -47,17 +44,14 @@ export async function handler(sock, m) {
   if (chat === 'status@broadcast' || chat.endsWith('@newsletter') || chat.endsWith('@broadcast')) return
   if (m.key.fromMe && !config.respondToSelf) return
 
-  // -- Quien escribe --
   const isGroup = chat.endsWith('@g.us')
   const sender = m.key.fromMe
     ? jidNormalizedUser(sock.user?.id ?? '')
     : (isGroup ? m.key.participant : chat) ?? chat
-  // Con LID el JID puede no traer el numero real; se busca en los campos "Alt"
   const pnJid = [m.key.participantAlt, m.key.remoteJidAlt, sender].find(isPnJid)
   const senderNumber = pnJid ? onlyDigits(pnJid.split('@')[0].split(':')[0]) : ''
   const senderId = onlyDigits(sender.split('@')[0].split(':')[0])
 
-  // -- Texto y registro en consola --
   const text = getText(m.message).trim()
   logMessage({
     id: sock.botId ?? 'bot',
@@ -68,7 +62,6 @@ export async function handler(sock, m) {
     text,
   })
 
-  // -- Prefijo y comando --
   if (!text) return
   const prefix = config.prefixes.find((p) => text.startsWith(p))
   if (!prefix) return
@@ -80,14 +73,12 @@ export async function handler(sock, m) {
 
   const isOwner = Boolean(m.key.fromMe) || config.owners.some((o) => o === senderNumber || o === senderId)
 
-  // -- Restricciones del plugin --
   const deny = (msg) => sock.sendMessage(chat, { text: msg }, { quoted: m })
   if (plugin.ownerOnly && !isOwner) return deny(config.messages.ownerOnly)
   if (plugin.groupOnly && !isGroup) return deny(config.messages.groupOnly)
   if (plugin.privateOnly && isGroup) return deny(config.messages.privateOnly)
   if (plugin.mainOnly && sock.isSubbot) return deny(config.messages.mainOnly)
 
-  // -- Contexto que reciben los plugins --
   const ctx = {
     sock, m, chat, sender, senderNumber, isGroup, isOwner,
     prefix, command, args, text: args.join(' '),

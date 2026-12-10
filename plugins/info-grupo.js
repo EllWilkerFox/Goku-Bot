@@ -1,4 +1,3 @@
-// Plugin "infogrupo": datos del grupo actual.
 export default {
   name: 'infogrupo',
   commands: ['infogrupo', 'grupinfo', 'datosgrupo'],

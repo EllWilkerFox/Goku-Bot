@@ -1,6 +1,3 @@
-// Plugin "setprefix": cambia el prefijo del bot (solo el dueno).
-//   .setprefix !   -> todos los comandos pasan a usar "!"
-//   .setprefix     -> muestra el prefijo actual
 import { writeSettings } from '../lib/settings.js'
 
 const VALIDO = /^[^\w\s]{1,3}$/

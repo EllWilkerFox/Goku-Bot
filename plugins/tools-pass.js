@@ -1,6 +1,3 @@
-// Plugin "pass": genera una contrasena aleatoria.
-//   .pass      -> 16 caracteres
-//   .pass 24   -> 24 caracteres
 import crypto from 'node:crypto'
 
 const CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*?'

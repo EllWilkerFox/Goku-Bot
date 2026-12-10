@@ -1,4 +1,3 @@
-// index.js - arranque: plugins -> bot principal -> subbots guardados.
 import fs from 'node:fs'
 import readline from 'node:readline/promises'
 import config from './config.js'
@@ -12,7 +11,6 @@ import { handler } from './handler.js'
 process.on('unhandledRejection', (e) => logError({ id: 'main', where: 'unhandledRejection', error: e }))
 process.on('uncaughtException', (e) => logError({ id: 'main', where: 'uncaughtException', error: e }))
 
-/** Pregunta el numero por consola hasta que sea valido */
 async function promptPhone() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
   try {
@@ -26,10 +24,6 @@ async function promptPhone() {
   }
 }
 
-/**
- * Baileys sube los medios con axios, pero su paquete no lo declara.
- * Sin esa dependencia cualquier medio falla con "Media upload failed on all hosts".
- */
 async function checkMediaDeps() {
   try {
     await import('axios')
@@ -39,11 +33,10 @@ async function checkMediaDeps() {
   }
 }
 
-/** Al encender: si ya hay sesion vinculada no pregunta nada */
 async function phoneForBoot() {
   const { sessionDir } = config.mainBot
   if (isLinked(sessionDir)) return ''
-  fs.rmSync(sessionDir, { recursive: true, force: true }) // vinculacion a medias -> empezar de cero
+  fs.rmSync(sessionDir, { recursive: true, force: true })
   return promptPhone()
 }
 
@@ -63,12 +56,11 @@ async function main() {
   })
   await bot.start()
 
-  // Los subbots guardados arrancan en paralelo, sin esperar al principal
   restoreSubbots().catch((e) => log('subbots', 'Error al restaurar:', e.message))
 
   const shutdown = () => {
     log('main', 'Cerrando...')
-    stopAllSubbots() // conserva sesiones
+    stopAllSubbots()
     bot.stop('shutdown')
     setTimeout(() => process.exit(0), 500)
   }

@@ -1,6 +1,3 @@
-// Plugin "b64": codifica o decodifica texto en base64.
-//   .b64 codificar hola   -> aG9sYQ==
-//   .b64 decodificar aG9sYQ==  -> hola
 export default {
   name: 'b64',
   commands: ['b64', 'base64'],
