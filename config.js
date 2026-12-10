@@ -48,7 +48,7 @@ const config = {
     //   video  -> .mp4 .mov .webm .mkv .3gp
     // Dejalo vacio [] para enviar el menu solo en texto.
     // Usa un archivo local y liviano: un link pesado hace lento el menu.
-    media: ['./media/menu.jpg'],
+    media: ['./media/goku.jpg'],
     footer: '(c) 🐉 Goku Bot 🐉',
   },
 
