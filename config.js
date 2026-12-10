@@ -20,6 +20,12 @@ const config = {
     '584125877491',
   ],
 
+  // Creador del bot: la IA de Goku comparte este numero si alguien lo menciona.
+  creator: {
+    nombre: 'Wilker',
+    numero: '584125877491',
+  },
+
   // Si es true, el bot tambien responde a mensajes enviados desde su propia cuenta
   respondToSelf: false,
 

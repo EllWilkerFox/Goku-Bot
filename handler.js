@@ -3,6 +3,7 @@ import config from './config.js'
 import { findCommand } from './lib/plugins.js'
 import { logMessage, logError } from './lib/logger.js'
 import { onlyDigits } from './lib/utils.js'
+import { responderGoku, mensajeCreador } from './lib/goku-ia.js'
 
 const isPnJid = (jid) => typeof jid === 'string' && jid.endsWith('@s.whatsapp.net')
 
@@ -63,8 +64,43 @@ export async function handler(sock, m) {
   })
 
   if (!text) return
+
+  const presencia = (estado) =>
+    typeof sock.sendPresenceUpdate === 'function'
+      ? sock.sendPresenceUpdate(estado, chat).catch(() => {})
+      : Promise.resolve()
+  const responder = (content, opts = {}) =>
+    sock.sendMessage(chat, typeof content === 'string' ? { text: content } : content, { quoted: m, ...opts })
+
   const prefix = config.prefixes.find((p) => text.startsWith(p))
-  if (!prefix) return
+
+  if (!prefix) {
+    const suelto = text.trim()
+
+    if (/\bwilker\b/i.test(suelto)) {
+      await presencia('composing')
+      try {
+        await responder(mensajeCreador(config))
+      } finally {
+        await presencia('paused')
+      }
+      return
+    }
+
+    const goku = suelto.match(/^(?:hey\s+|hola\s+|oye\s+|ey\s+)?goku\b[,\s]*(.*)$/is)
+    if (!goku) return
+
+    await presencia('composing')
+    try {
+      await responderGoku({ texto: goku[1] || '', config, reply: responder, sock })
+    } catch (e) {
+      logError({ id: sock.botId ?? 'bot', where: 'Goku IA', error: e })
+      await responder(config.messages.error).catch(() => {})
+    } finally {
+      await presencia('paused')
+    }
+    return
+  }
   const [cmd, ...args] = text.slice(prefix.length).trim().split(/\s+/)
   const command = cmd?.toLowerCase()
   if (!command) return
@@ -90,9 +126,12 @@ export async function handler(sock, m) {
   }
 
   try {
+    await presencia('composing')
     await plugin.run(ctx)
   } catch (e) {
     logError({ id: sock.botId ?? 'bot', where: `.${command}`, error: e })
     await ctx.reply(config.messages.error).catch(() => {})
+  } finally {
+    await presencia('paused')
   }
 }
