@@ -1,9 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { getPlugins } from '../lib/plugins.js'
 import { countSubbots } from '../lib/subbots.js'
 import { formatUptime, pick } from '../lib/utils.js'
 
+const BOT_IMAGE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'goku.jpg')
 const cache = new Map()
 
 async function cargarMedia(src) {
@@ -137,6 +139,14 @@ export default {
       `> Usa *${prefix}menu <categoría>* para filtrar`,
       config.menu.footer,
     ].join('\n')
+
+    if (fs.existsSync(BOT_IMAGE)) {
+      try {
+        return await reply({ image: await cargarMedia(BOT_IMAGE), caption })
+      } catch {
+        return reply(caption)
+      }
+    }
 
     const media = config.menu?.media ?? []
     if (!media.length) return reply(caption)

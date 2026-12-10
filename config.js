@@ -47,8 +47,8 @@ const config = {
     //   imagen -> .jpg .jpeg .png .webp .gif
     //   video  -> .mp4 .mov .webm .mkv .3gp
     // Dejalo vacio [] para enviar el menu solo en texto.
-    // Usa un archivo local y liviano: un link pesado hace lento el menu.
-    media: ['./media/menu.jpg'],
+    // El menu usa siempre lib/goku.jpg. Esto es solo un respaldo si falta esa imagen.
+    media: [],
     footer: '(c) 🐉 Goku Bot 🐉',
   },
 
