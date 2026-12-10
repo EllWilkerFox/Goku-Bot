@@ -4,7 +4,7 @@ export default {
   name: 'simi',
   commands: ['simi', 'simsimi'],
   category: 'ia',
-  description: 'Habla con Simi (chatbot tipo SimSimi)',
+  description: 'Habla con Simi, simpatica y respetuosa',
   async run(ctx) {
     return comandoIA('simi', ctx)
   },
