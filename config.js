@@ -23,6 +23,17 @@ const config = {
   // Si es true, el bot tambien responde a mensajes enviados desde su propia cuenta
   respondToSelf: false,
 
+  // -- Host ---------------------------------------------------
+  // Datos del servidor donde corre el bot (.infohost).
+  // Si el panel publica estos datos en variables de entorno, se detectan solos.
+  // Si tu panel no los publica, escribelos a mano aqui.
+  host: {
+    nombre: '',   // ej. 'MiHosting'
+    panel: '',    // ej. 'Pterodactyl'
+    servidor: '', // ej. 'Nodo 3'
+    region: '',   // ej. 'EE.UU.'
+  },
+
   // -- Menu ---------------------------------------------------
   menu: {
     // Link (URL) o ruta local del medio del menu (ej. './media/menu.mp4').
