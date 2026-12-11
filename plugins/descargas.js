@@ -1,4 +1,4 @@
-import { apiGet, downloadMedia, downloadFirst } from '../lib/yosoyyo.js'
+import { apiGet, downloadMedia } from '../lib/yosoyyo.js'
 import { buscarYoutube, descargarAudio, descargarVideo, olvidarDescarga, calentar } from '../lib/gura.js'
 import { downloadMediafire, esMediafire } from '../lib/mediafire.js'
 import { anotarExito, anotarFallo, ordenar } from '../lib/fuentes.js'
@@ -353,7 +353,7 @@ async function youtube(ctx, entrada, tipo) {
 
 export default {
   name: 'descargas',
-  commands: ['play', 'mp3', 'play2', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
+  commands: ['play', 'mp3', 'play2', 'ig', 'instagram', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
   category: 'download',
   description: 'Descarga audio y video de YouTube, Instagram, Facebook, MediaFire y Spotify',
 
@@ -363,8 +363,6 @@ export default {
     play2: 'video de YouTube',
     ig: 'foto o video de Instagram',
     instagram: 'igual que ig',
-    fb: 'video de Facebook',
-    facebook: 'igual que fb',
     mf: 'archivo de MediaFire',
     mediafire: 'igual que mf',
     spotify: 'audio de Spotify',
@@ -441,24 +439,6 @@ export default {
         }
         if (!enviados) throw new Error('No se pudo descargar ninguna foto o video.')
         return
-      }
-
-      if (command === 'fb' || command === 'facebook') {
-        if (!isUrl(text)) throw new Error('Manda un enlace de Facebook.')
-        const info = await apiGet('/api/facebook', { url: text })
-        const enlaces = [
-          info?.links?.HD,
-          info?.media?.video_hd,
-          info?.links?.SD,
-          info?.media?.video_sd,
-        ].filter((u) => u && u !== 'null')
-        if (!enlaces.length) throw new Error('No se encontro video en ese enlace.')
-
-        const titulo = String(info?.title ?? info?.info?.title ?? '').trim()
-        const caption = `🎬 *${/^(sin t[ií]tulo|)$/i.test(titulo) ? 'Facebook' : titulo}*`
-
-        const media = await downloadFirst(enlaces, { maxBytes: LIMITE.video })
-        return await enviarVideoOAchivo(ctx, media, { titulo: caption.replace(/^🎬 \*|\*$/g, ''), caption })
       }
 
       if (command === 'mf' || command === 'mediafire') {
