@@ -17,7 +17,7 @@ const config = {
     '59163069329',
     '15414033148',
     '584125877491',
-    '584125877491',
+    '573024412120',
   ],
 
   // Creador del bot: la IA de Goku comparte este numero si alguien lo menciona.
