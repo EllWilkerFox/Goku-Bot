@@ -27,7 +27,7 @@ const config = {
   },
 
   // Si es true, el bot tambien responde a mensajes enviados desde su propia cuenta
-  respondToSelf: false,
+  respondToSelf: true,
 
   // -- Host ---------------------------------------------------
   // Datos del servidor donde corre el bot (.infohost).
