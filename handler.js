@@ -4,6 +4,8 @@ import config from './config.js'
 import { findCommand } from './lib/plugins.js'
 import { logMessage, logError } from './lib/logger.js'
 import { onlyDigits } from './lib/utils.js'
+import { contarMensaje, contarComando, contarError } from './lib/estadisticas.js'
+import { resolverEspera } from './lib/esperas.js'
 
 const isPnJid = (jid) => typeof jid === 'string' && jid.endsWith('@s.whatsapp.net')
 
@@ -35,6 +37,15 @@ function getText(message) {
   )
 }
 
+/** Datos de cita y menciones del mensaje (participant, mentionedJid, ...) */
+function getContextInfo(message) {
+  const c = normalizeMessageContent(message)
+  if (!c) return null
+  const tipo = Object.keys(c)[0]
+  const contenido = c?.[tipo]
+  return contenido?.contextInfo ?? c?.extendedTextMessage?.contextInfo ?? null
+}
+
 /** Nombre del tipo de mensaje (conversation, imageMessage, ...) */
 function getType(message) {
   const c = normalizeMessageContent(message)
@@ -57,8 +68,22 @@ export async function handler(sock, m) {
   const senderNumber = pnJid ? onlyDigits(pnJid.split('@')[0].split(':')[0]) : ''
   const senderId = onlyDigits(sender.split('@')[0].split(':')[0])
 
+  // Menciones (@usuario) y el autor del mensaje citado
+  const info = getContextInfo(m.message)
+  const mencionados = Array.isArray(info?.mentionedJid)
+    ? info.mentionedJid.map((j) => jidNormalizedUser(j))
+    : []
+  const citado = info?.participant ? jidNormalizedUser(info.participant) : ''
+
+  // Los plugins de economia leen estos campos; antes llegaban vacios
+  m.sender = pnJid || sender
+  m.senderNumber = senderNumber || senderId
+  m.mentionedJid = mencionados.length ? mencionados : citado ? [citado] : []
+  m.mentionedNumbers = m.mentionedJid.map((j) => onlyDigits(j.split('@')[0].split(':')[0]))
+
   // -- Texto y registro en consola --
   const text = getText(m.message).trim()
+  contarMensaje()
   logMessage({
     id: sock.botId ?? 'bot',
     pushName: m.pushName,
@@ -71,12 +96,17 @@ export async function handler(sock, m) {
   // -- Prefijo y comando --
   if (!text) return
   const prefix = config.prefixes.find((p) => text.startsWith(p))
-  if (!prefix) return
+  if (!prefix) {
+    // Una espera activa (.buscar) toma el texto como respuesta
+    resolverEspera(chat, m.sender, text)
+    return
+  }
   const [cmd, ...args] = text.slice(prefix.length).trim().split(/\s+/)
   const command = cmd?.toLowerCase()
   if (!command) return
   const plugin = findCommand(command)
   if (!plugin) return
+  contarComando()
 
   const isOwner = Boolean(m.key.fromMe) || config.owners.some((o) => o === senderNumber || o === senderId)
 
@@ -101,6 +131,7 @@ export async function handler(sock, m) {
   try {
     await plugin.run(ctx)
   } catch (e) {
+    contarError()
     logError({ id: sock.botId ?? 'bot', where: `.${command}`, error: e })
     await ctx.reply(config.messages.error).catch(() => {})
   }

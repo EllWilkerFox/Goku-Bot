@@ -14,8 +14,6 @@ export default {
     '584125877491',
     '59163069329',
     '15414033148',
-    '584125877491',
-    '584125877491',
   ],
 
   // Si es true, el bot tambien responde a mensajes enviados desde su propia cuenta
@@ -55,6 +53,27 @@ export default {
     baseDelayMs: 2000,    // 2s, 4s, 8s... (backoff exponencial)
     maxDelayMs: 30_000,
     maxAttempts: { main: 0, subbot: 12 },   // 0 = infinitos
+  },
+
+  // -- Descargas ----------------------------------------------
+  descargas: {
+    maxPorUsuario: 10,    // descargas por persona en la ventana de abajo
+    ventanaMinutos: 10,   // cada cuanto se reinicia ese contador
+    maxSimultaneas: 2,    // descargas a la vez en todo el bot
+    cacheMinutos: 30,     // cuanto dura un archivo ya bajado en data/cache
+  },
+
+  // -- Respaldos ----------------------------------------------
+  respaldos: {
+    cadaHoras: 6,         // copia automatica de base y sesion
+    maximo: 5,            // copias que se conservan en ./backups
+  },
+
+  // -- Alertas al dueno ---------------------------------------
+  alertas: {
+    espacioLibreMB: 500,  // avisa si queda menos disco que esto
+    erroresMaximos: 10,   // avisa si hay tantos errores entre revisiones
+    cadaMinutos: 5,
   },
 
   // -- Varios -------------------------------------------------

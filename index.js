@@ -7,6 +7,8 @@ import { loadPlugins } from './lib/plugins.js'
 import { restoreSubbots, stopAllSubbots } from './lib/subbots.js'
 import { isLinked, onlyDigits } from './lib/utils.js'
 import { logError } from './lib/logger.js'
+import { respaldar } from './lib/respaldo.js'
+import { iniciarAlertas } from './lib/alertas.js'
 import { handler } from './handler.js'
 
 process.on('unhandledRejection', (e) => logError({ id: 'main', where: 'unhandledRejection', error: e }))
@@ -65,6 +67,21 @@ async function main() {
 
   // Los subbots guardados arrancan en paralelo, sin esperar al principal
   restoreSubbots().catch((e) => log('subbots', 'Error al restaurar:', e.message))
+
+  // Respaldo de base y sesion: uno al arrancar y luego cada tantas horas
+  respaldar('arranque').catch(() => {})
+  const horas = config.respaldos?.cadaHoras ?? 6
+  const respaldoPeriodico = setInterval(() => respaldar('programado').catch(() => {}), horas * 3600_000)
+  respaldoPeriodico.unref?.()
+
+  // Avisa al dueno si queda poco disco o si hay muchos errores
+  iniciarAlertas({
+    obtenerSock: () => bot.sock,
+    owners: config.owners,
+    espacioMinimoMB: config.alertas?.espacioLibreMB ?? 500,
+    erroresMaximos: config.alertas?.erroresMaximos ?? 10,
+    intervaloMs: (config.alertas?.cadaMinutos ?? 5) * 60_000,
+  })
 
   const shutdown = () => {
     log('main', 'Cerrando...')

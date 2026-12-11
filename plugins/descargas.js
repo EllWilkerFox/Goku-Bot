@@ -1,6 +1,8 @@
 // Plugin "Descargas": comandos de descarga.
 //   .play <texto | url>   -> tarjeta con los datos y audio de YouTube
 //   .play2 <texto | url>  -> igual pero con video (los largos van como documento)
+//   .buscar <texto>       -> muestra 3 resultados y el usuario elige
+//   .cancelar             -> corta la descarga en curso
 //   YouTube usa como proveedor principal la API de GURA y, si falla, la de YOSOYYO.
 //   .ig <url>             -> foto o video de Instagram
 //   .fb <url>             -> video de Facebook
@@ -8,9 +10,15 @@
 //   .spotify <url>        -> audio de Spotify
 //   .descargas            -> lista de comandos
 import { apiGet, downloadMedia, downloadFirst } from '../lib/yosoyyo.js'
-import { buscarYoutube, descargarAudio, descargarVideo, olvidarDescarga, calentar } from '../lib/gura.js'
+import { buscarYoutube, buscarVarios, descargarAudio, descargarVideo, olvidarDescarga, calentar } from '../lib/gura.js'
 import { downloadMediafire, esMediafire } from '../lib/mediafire.js'
+import { instagramRespaldo, facebookRespaldo } from '../lib/redes.js'
 import { anotarExito, anotarFallo, ordenar } from '../lib/fuentes.js'
+import { revisarLimite, LIMITE_DESCARGAS } from '../lib/limites.js'
+import { iniciarDescarga, terminarDescarga } from '../lib/descargas-activas.js'
+import { esperarRespuesta } from '../lib/esperas.js'
+import { contarDescarga } from '../lib/estadisticas.js'
+import { sleep } from '../lib/utils.js'
 
 // Despierta la API apenas carga el plugin: la primera busqueda no espera el
 // arranque de Render
@@ -29,6 +37,8 @@ const VIDEO_DOC_BYTES = 60 * MB
 
 // Scrapers que acepta la API: '' es el automatico
 const SCRAPERS = ['', 'ytmp3sc', 'cnv']
+
+const COMANDOS_DESCARGA = new Set(['play', 'mp3', 'play2', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify'])
 
 const isUrl = (s) => /^https?:\/\//i.test(s)
 
@@ -91,10 +101,36 @@ function etiqueta(url) {
  */
 const desdeDisco = (media) => ({ url: media.path })
 
+/** Envia un medio; si WhatsApp rechaza la subida, refresca el enlace y reintenta. */
+async function enviarConReintento(ctx, contenido) {
+  try {
+    return await ctx.reply(contenido)
+  } catch (e) {
+    if (!/upload failed|Media upload failed/i.test(e?.message ?? '')) throw e
+    await ctx.sock.refreshMediaConn?.(true)
+    await sleep(1500)
+    return ctx.reply(contenido)
+  }
+}
+
 async function enviarAudio(ctx, media, titulo) {
   const mimetype = media.mimetype.startsWith('audio/') ? media.mimetype : 'audio/mpeg'
+  const esPesado = media.size > VIDEO_DOC_BYTES
   try {
-    await ctx.reply({
+    // Un audio enorme como nota de voz hace fallar la subida: va como documento
+    if (esPesado) {
+      return await enviarConReintento(ctx, {
+        document: desdeDisco(media),
+        mimetype,
+        fileName: nombreArchivo(titulo, extDeMime(mimetype)),
+        caption: [
+          `🎵 *${titulo}*`,
+          `📄 Pesa ${(media.size / MB).toFixed(1)} MB, va como documento.`,
+        ].join('\n'),
+      })
+    }
+
+    await enviarConReintento(ctx, {
       audio: desdeDisco(media),
       mimetype,
       ptt: false,
@@ -116,7 +152,7 @@ export async function enviarVideoOAchivo(ctx, media, { titulo, duracion, caption
       const motivo = porTiempo
         ? `Dura mas de ${VIDEO_DOC_SEGUNDOS / 60} minutos`
         : `Pesa mas de ${Math.round(VIDEO_DOC_BYTES / MB)} MB`
-      return await ctx.reply({
+      return await enviarConReintento(ctx, {
         document: desdeDisco(media),
         mimetype,
         fileName: nombreArchivo(titulo, 'mp4'),
@@ -124,7 +160,7 @@ export async function enviarVideoOAchivo(ctx, media, { titulo, duracion, caption
       })
     }
 
-    return await ctx.reply({
+    return await enviarConReintento(ctx, {
       video: desdeDisco(media),
       mimetype,
       caption,
@@ -242,7 +278,7 @@ const claveScraper = (scraper) => `scraper:${scraper || 'auto'}`
  *
  * `estado.tarjeta` evita mandar la tarjeta dos veces si despues se usa el respaldo.
  */
-async function youtubeGura(ctx, entrada, tipo, estado) {
+async function youtubeGura(ctx, entrada, tipo, estado, opciones) {
   const porUrl = isUrl(entrada)
   const icono = tipo === 'audio' ? '🎵' : '🎬'
   const candidato = porUrl ? { url: entrada } : await buscarYoutube(entrada)
@@ -263,7 +299,7 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
   const limite = tipo === 'audio' ? LIMITE.audio : LIMITE.video
 
   // La descarga del archivo arranca ya; la tarjeta deja de ser prioridad
-  let descargaMedia = downloadMedia(info.enlace, { maxBytes: limite })
+  let descargaMedia = downloadMedia(info.enlace, { maxBytes: limite, ...opciones })
   descargaMedia.catch(() => {})
 
   let titulo = info.titulo || candidato.titulo || 'Video de YouTube'
@@ -287,6 +323,7 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
   } catch (primerError) {
     // Si lo que fallo fue el peso, otro enlace da el mismo problema
     if (/el limite es/i.test(primerError.message)) throw primerError
+    if (opciones?.senal?.aborted) throw primerError
 
     // El enlace guardado en el cache pudo caducar: se pide uno nuevo, una vez
     olvidarDescarga(candidato.url, tipo)
@@ -294,7 +331,7 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
     titulo = info.titulo || candidato.titulo || titulo
     duracion = info.duracion || candidato.duracion || duracion
     try {
-      media = await downloadMedia(info.enlace, { maxBytes: limite })
+      media = await downloadMedia(info.enlace, { maxBytes: limite, ...opciones })
     } catch {
       throw primerError
     }
@@ -308,7 +345,7 @@ async function youtubeGura(ctx, entrada, tipo, estado) {
  * Respaldo de YouTube con la API de YOSOYYO y aprendizaje: prueba los scrapers y
  * las fuentes en el orden que dejo el historial y baja al fondo los que fallan.
  */
-async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
+async function youtubeYosoyyo(ctx, entrada, tipo, estado, opciones) {
   const candidatos = await candidatosYoutube(entrada)
   const fallos = []
   let tarjetaEnviada = estado.tarjeta
@@ -319,6 +356,7 @@ async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
     if (sinTiempo()) break
     for (const clave of ordenar(SCRAPERS.map(claveScraper))) {
       if (sinTiempo()) break
+      if (opciones?.senal?.aborted) throw new Error('Descarga cancelada.')
       const scraper = clave.replace('scraper:', '') === 'auto' ? '' : clave.replace('scraper:', '')
 
       let info = null
@@ -361,12 +399,15 @@ async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
 
       // Pocos intentos: cada enlace que falla cuesta tiempo
       for (const enlace of enlaces.slice(0, tipo === 'audio' ? 4 : 3)) {
+        if (opciones?.senal?.aborted) throw new Error('Descarga cancelada.')
         let media = null
         try {
           media = await downloadMedia(enlace.download, {
             maxBytes: tipo === 'audio' ? LIMITE.audio : LIMITE.video,
+            ...opciones,
           })
         } catch (e) {
+          if (opciones?.senal?.aborted) throw e
           anotarFallo(`fuente:${enlace.source ?? 'desconocida'}`)
           fallos.push(e.message)
           continue
@@ -394,16 +435,17 @@ async function youtubeYosoyyo(ctx, entrada, tipo, estado) {
 }
 
 /** Primero GURA; si falla, la API de YOSOYYO. */
-async function youtube(ctx, entrada, tipo) {
+async function youtube(ctx, entrada, tipo, opciones = {}) {
   const estado = { tarjeta: false }
   const fallos = []
 
   for (const proveedor of ['gura', 'yosoyyo']) {
     try {
-      if (proveedor === 'gura') await youtubeGura(ctx, entrada, tipo, estado)
-      else await youtubeYosoyyo(ctx, entrada, tipo, estado)
+      if (proveedor === 'gura') await youtubeGura(ctx, entrada, tipo, estado, opciones)
+      else await youtubeYosoyyo(ctx, entrada, tipo, estado, opciones)
       return
     } catch (e) {
+      if (opciones.senal?.aborted) throw e
       fallos.push(e.message)
     }
   }
@@ -413,9 +455,83 @@ async function youtube(ctx, entrada, tipo) {
   )
 }
 
+/**
+ * Progreso de la descarga: edita el mensaje "Descargando..." cada pocos
+ * segundos para no saturar WhatsApp con ediciones.
+ */
+function creadorProgreso(ctx, aviso) {
+  let ultima = 0
+  return (bytes, total) => {
+    const ahora = Date.now()
+    if (!aviso?.key || ahora - ultima < 2500) return
+    ultima = ahora
+    const mb = (bytes / MB).toFixed(1)
+    const pct = total ? ` (${Math.min(100, Math.round((bytes / total) * 100))}%)` : ''
+    ctx.sock
+      .sendMessage(ctx.chat, {
+        text: `⏳ Descargando ${mb} MB${pct}... usa *${ctx.prefix}cancelar* para parar.`,
+        edit: aviso.key,
+      })
+      .catch(() => {})
+  }
+}
+
+/** Limite por usuario para que una sola persona no acapare las descargas. */
+function permitirDescarga(ctx) {
+  const max = ctx.config?.descargas?.maxPorUsuario ?? LIMITE_DESCARGAS.max
+  const minutos = ctx.config?.descargas?.ventanaMinutos ?? 10
+  const limite = revisarLimite(`descargas:${ctx.sender}`, { max, ventanaMs: minutos * 60_000 })
+  if (limite.permitido) return null
+
+  const espera = Math.ceil(limite.esperarMs / 60_000)
+  return `⏳ Pediste muchas descargas seguidas. Espera *${espera} min* y prueba otra vez.`
+}
+
+/** Muestra 3 resultados y espera a que el usuario responda con el numero. */
+async function buscarYSeleccionar(ctx, consulta) {
+  const lista = await buscarVarios(consulta, 3)
+  const opciones = lista
+    .map((v, i) => {
+      const extras = [v.duracion, v.canal].filter(Boolean).join(' · ')
+      return `*${i + 1}.* ${v.titulo}${extras ? `\n   ${extras}` : ''}`
+    })
+    .join('\n')
+
+  const aviso = await ctx.reply(
+    [
+      `🔎 *Resultados para "${consulta}"*`,
+      '',
+      opciones,
+      '',
+      'Responde con el *numero* para bajar el audio.',
+      'Escribe *2 video* (por ejemplo) para bajar el video.',
+      'Tienes *60 segundos*. Escribe *cancelar* para salir.',
+    ].join('\n'),
+  )
+
+  const respuesta = await esperarRespuesta(ctx.chat, ctx.sender, { timeoutMs: 60_000 })
+  if (!respuesta) return ctx.reply('⏱️ No elegiste nada. Usa *.buscar* otra vez.')
+  if (/^\s*(cancelar|no|salir)\s*$/i.test(respuesta)) return ctx.reply('Ok, no descargo nada.')
+
+  const numero = Number(respuesta.match(/\d+/)?.[0] ?? 0)
+  const elegido = lista[numero - 1]
+  if (!elegido) return ctx.reply(`Elige un numero del 1 al ${lista.length}.`)
+
+  const tipo = /video/i.test(respuesta) ? 'video' : 'audio'
+  const control = iniciarDescarga(ctx.chat)
+  try {
+    return await youtube(ctx, elegido.url, tipo, {
+      senal: control.signal,
+      progreso: creadorProgreso(ctx, aviso),
+    })
+  } finally {
+    terminarDescarga(ctx.chat)
+  }
+}
+
 export default {
   name: 'descargas',
-  commands: ['play', 'mp3', 'play2', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
+  commands: ['play', 'mp3', 'play2', 'buscar', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
   category: 'download',
   description: 'Descarga audio y video de YouTube, Instagram, Facebook, MediaFire y Spotify',
 
@@ -424,6 +540,7 @@ export default {
     play: 'audio de YouTube',
     mp3: 'igual que play',
     play2: 'video de YouTube',
+    buscar: 'elige entre 3 resultados',
     ig: 'foto o video de Instagram',
     instagram: 'igual que ig',
     fb: 'video de Facebook',
@@ -444,6 +561,8 @@ export default {
         '',
         `*${ctx.prefix}play <texto o link>* — audio de YouTube`,
         `*${ctx.prefix}play2 <texto o link>* — video de YouTube`,
+        `*${ctx.prefix}buscar <texto>* — elige entre 3 resultados`,
+        `*${ctx.prefix}cancelar* — corta la descarga en curso`,
         `*${ctx.prefix}ig <link>* — foto o video de Instagram`,
         `*${ctx.prefix}fb <link>* — video de Facebook`,
         `*${ctx.prefix}mf <link>* — archivo de MediaFire`,
@@ -453,128 +572,194 @@ export default {
 
     if (!text) return reply(`Falta el enlace o la busqueda. Usa *${ctx.prefix}descargas* para ver los comandos.`)
 
-    await reply('⏳ Descargando...')
+    if (command === 'buscar') {
+      if (isUrl(text)) return reply('Para un enlace usa *.play*, *.play2*, *.ig*, *.fb* o *.mf*.')
+      const bloqueo = permitirDescarga(ctx)
+      if (bloqueo) return reply(bloqueo)
+      return buscarYSeleccionar(ctx, text)
+    }
+
+    if (COMANDOS_DESCARGA.has(command)) {
+      const bloqueo = permitirDescarga(ctx)
+      if (bloqueo) return reply(bloqueo)
+    }
+
+    const aviso = await reply('⏳ Descargando...')
+    const control = iniciarDescarga(ctx.chat)
+    const opciones = {
+      senal: control.signal,
+      progreso: creadorProgreso(ctx, aviso),
+    }
 
     try {
-      if (command === 'play' || command === 'mp3') return await youtube(ctx, text, 'audio')
-      if (command === 'play2') return await youtube(ctx, text, 'video')
+      let resultado
+      if (command === 'play' || command === 'mp3') resultado = await youtube(ctx, text, 'audio', opciones)
+      else if (command === 'play2') resultado = await youtube(ctx, text, 'video', opciones)
+      else if (command === 'ig' || command === 'instagram') resultado = await descargarInstagram(ctx, text, opciones)
+      else if (command === 'fb' || command === 'facebook') resultado = await descargarFacebook(ctx, text, opciones)
+      else if (command === 'mf' || command === 'mediafire') resultado = await descargarMediafire(ctx, text)
+      else if (command === 'spotify') resultado = await descargarSpotify(ctx, text, opciones)
 
-      if (command === 'ig' || command === 'instagram') {
-        if (!isUrl(text)) throw new Error('Manda un enlace de Instagram.')
-
-        // /api/instagram responde intermitente con links validos (a veces el
-        // mismo link falla y al rato sirve): se reintenta con el link
-        // normalizado y, de ultimo, con el que mandaron.
-        const limpio = normalizarIg(text)
-        const intentos = limpio === text ? [limpio, limpio, limpio] : [limpio, limpio, limpio, text]
-        let info = null
-        let ultimoError = null
-        for (let i = 0; i < intentos.length; i++) {
-          try {
-            info = await apiGet('/api/instagram', { url: intentos[i] })
-            break
-          } catch (e) {
-            ultimoError = e
-            if (i < intentos.length - 1) await new Promise((r) => setTimeout(r, 2000 * (i + 1)))
-          }
-        }
-        if (!info) throw new Error(ultimoError?.message || 'No se encontro contenido en ese enlace.')
-
-        // La API devuelve { title, username, media: [{ type, url }] }
-        const items = (info?.media ?? info?.items ?? [])
-          .map((m) => ({
-            tipo: m?.type === 'video' ? 'video' : 'imagen',
-            url: m?.url || m?.download || m?.src,
-          }))
-          .filter((m) => m.url)
-        if (!items.length) throw new Error('No se encontro contenido en ese enlace.')
-        const caption = ['📸 *Instagram*', info.username ? `👤 ${info.username}` : '', info.title ?? '']
-          .filter(Boolean)
-          .join('\n')
-
-        let enviados = 0
-        for (const item of items.slice(0, 4)) {
-          const esVideo = item.tipo === 'video'
-          const media = await downloadMedia(item.url, { maxBytes: esVideo ? LIMITE.video : LIMITE.imagen })
-          try {
-            if (esVideo) await ctx.reply({ video: desdeDisco(media), mimetype: 'video/mp4', caption })
-            else await ctx.reply({ image: desdeDisco(media), mimetype: media.mimetype, caption })
-            enviados++
-          } finally {
-            await media.borrar()
-          }
-        }
-        if (!enviados) throw new Error('No se pudo descargar ninguna foto o video.')
-        return
-      }
-
-      if (command === 'fb' || command === 'facebook') {
-        if (!isUrl(text)) throw new Error('Manda un enlace de Facebook.')
-        const info = await apiGet('/api/facebook', { url: text })
-        // El endpoint real devuelve { title, media: { video_hd, video_sd } }; la
-        // documentacion habla de links.HD/SD, asi que se aceptan los dos formatos.
-        const enlaces = [
-          info?.links?.HD,
-          info?.media?.video_hd,
-          info?.links?.SD,
-          info?.media?.video_sd,
-        ].filter((u) => u && u !== 'null')
-        if (!enlaces.length) throw new Error('No se encontro video en ese enlace.')
-
-        // A veces el titulo viene vacio o como "Sin titulo"
-        const titulo = String(info?.title ?? info?.info?.title ?? '').trim()
-        const caption = `🎬 *${/^(sin t[ií]tulo|)$/i.test(titulo) ? 'Facebook' : titulo}*`
-
-        const media = await downloadFirst(enlaces, { maxBytes: LIMITE.video })
-        return await enviarVideoOAchivo(ctx, media, { titulo: caption.replace(/^🎬 \*|\*$/g, ''), caption })
-      }
-
-      if (command === 'mf' || command === 'mediafire') {
-        if (!esMediafire(text)) throw new Error('Manda un enlace de MediaFire.')
-        const archivo = await downloadMediafire(text)
-        try {
-          return await reply({
-            document: desdeDisco(archivo),
-            mimetype: archivo.mimetype,
-            fileName: archivo.fileName,
-            caption: [`📦 *${archivo.fileName}*`, archivo.sizeText ? `💾 ${archivo.sizeText}` : '']
-              .filter(Boolean)
-              .join('\n'),
-          })
-        } finally {
-          await archivo.borrar()
-        }
-      }
-
-      if (command === 'spotify') {
-        if (!isUrl(text)) throw new Error('Manda un enlace de Spotify.')
-
-        let info = null
-        try {
-          info = await apiGet('/api/spotifydl', { url: text })
-        } catch {
-          // La API puede fallar; se intenta el respaldo de abajo
-        }
-
-        if (info?.dl) {
-          const media = await downloadMedia(info.dl, { maxBytes: LIMITE.audio })
-          await enviarAudio(ctx, media, info.title ?? 'spotify')
-          return await ctx.reply(
-            [`🎧 *${info.title ?? 'Spotify'}*`, info.author ? `👤 ${info.author}` : '']
-              .filter(Boolean)
-              .join('\n'),
-          )
-        }
-
-        // Respaldo: /api/spotifydl devuelve dl:null casi siempre, asi que se saca
-        // el nombre de la cancion del embed de Spotify y se baja de YouTube.
-        const track = await datosSpotifyEmbed(text)
-        if (track) return await youtube(ctx, [track.cancion, track.artista].filter(Boolean).join(' '), 'audio')
-
-        throw new Error('La API no pudo descargar ese track de Spotify.')
-      }
+      contarDescarga()
+      return resultado
     } catch (e) {
+      if (control.signal.aborted || /descarga cancelada/i.test(e.message)) {
+        return reply('⏹️ Descarga cancelada.')
+      }
       return reply(`❌ No se pudo descargar.\n${e.message}`)
+    } finally {
+      terminarDescarga(ctx.chat)
     }
   },
+}
+
+/** Instagram con reintentos y, si la API falla, respaldo del embed publico. */
+async function descargarInstagram(ctx, text, opciones) {
+  if (!isUrl(text)) throw new Error('Manda un enlace de Instagram.')
+
+  // /api/instagram responde intermitente con links validos (a veces el
+  // mismo link falla y al rato sirve): se reintenta con el link
+  // normalizado y, de ultimo, con el que mandaron.
+  const limpio = normalizarIg(text)
+  const intentos = limpio === text ? [limpio, limpio, limpio] : [limpio, limpio, limpio, text]
+  let info = null
+  let ultimoError = null
+  for (let i = 0; i < intentos.length; i++) {
+    try {
+      info = await apiGet('/api/instagram', { url: intentos[i] })
+      break
+    } catch (e) {
+      ultimoError = e
+      if (i < intentos.length - 1) await sleep(2000 * (i + 1))
+    }
+  }
+
+  if (!info) {
+    // Respaldo: la pagina de embed de Instagram trae los enlaces del medio
+    const respaldo = await instagramRespaldo(text)
+    if (respaldo?.items?.length) {
+      info = {
+        username: respaldo.username,
+        title: respaldo.title,
+        media: respaldo.items.map((i) => ({
+          type: i.tipo === 'video' ? 'video' : 'image',
+          url: i.url,
+        })),
+      }
+    }
+  }
+
+  if (!info) throw new Error(ultimoError?.message || 'No se encontro contenido en ese enlace.')
+
+  // La API devuelve { title, username, media: [{ type, url }] }
+  const items = (info?.media ?? info?.items ?? [])
+    .map((m) => ({
+      tipo: m?.type === 'video' ? 'video' : 'imagen',
+      url: m?.url || m?.download || m?.src,
+    }))
+    .filter((m) => m.url)
+  if (!items.length) throw new Error('No se encontro contenido en ese enlace.')
+  const caption = ['📸 *Instagram*', info.username ? `👤 ${info.username}` : '', info.title ?? '']
+    .filter(Boolean)
+    .join('\n')
+
+  let enviados = 0
+  for (const item of items.slice(0, 4)) {
+    const esVideo = item.tipo === 'video'
+    const media = await downloadMedia(item.url, {
+      maxBytes: esVideo ? LIMITE.video : LIMITE.imagen,
+      ...opciones,
+    })
+    try {
+      if (esVideo) await ctx.reply({ video: desdeDisco(media), mimetype: 'video/mp4', caption })
+      else await ctx.reply({ image: desdeDisco(media), mimetype: media.mimetype, caption })
+      enviados++
+    } finally {
+      await media.borrar()
+    }
+  }
+  if (!enviados) throw new Error('No se pudo descargar ninguna foto o video.')
+}
+
+/** Facebook con respaldo del reproductor publico si la API no da enlaces. */
+async function descargarFacebook(ctx, text, opciones) {
+  if (!isUrl(text)) throw new Error('Manda un enlace de Facebook.')
+
+  let enlaces = []
+  let titulo = ''
+
+  try {
+    const info = await apiGet('/api/facebook', { url: text })
+    // El endpoint real devuelve { title, media: { video_hd, video_sd } }; la
+    // documentacion habla de links.HD/SD, asi que se aceptan los dos formatos.
+    enlaces = [
+      info?.links?.HD,
+      info?.media?.video_hd,
+      info?.links?.SD,
+      info?.media?.video_sd,
+    ].filter((u) => u && u !== 'null')
+    titulo = String(info?.title ?? info?.info?.title ?? '').trim()
+  } catch {
+    // Se intenta el respaldo de abajo
+  }
+
+  if (!enlaces.length) {
+    const respaldo = await facebookRespaldo(text)
+    enlaces = respaldo?.enlaces ?? []
+    if (!titulo) titulo = respaldo?.title ?? ''
+  }
+
+  if (!enlaces.length) throw new Error('No se encontro video en ese enlace.')
+
+  // A veces el titulo viene vacio o como "Sin titulo"
+  const caption = `🎬 *${/^(sin t[ií]tulo|)$/i.test(titulo) ? 'Facebook' : titulo}*`
+  const media = await downloadFirst(enlaces, { maxBytes: LIMITE.video, ...opciones })
+  return await enviarVideoOAchivo(ctx, media, { titulo: caption.replace(/^🎬 \*|\*$/g, ''), caption })
+}
+
+/** MediaFire: scraper propio y descarga a disco. */
+async function descargarMediafire(ctx, text) {
+  if (!esMediafire(text)) throw new Error('Manda un enlace de MediaFire.')
+  const archivo = await downloadMediafire(text)
+  try {
+    return await ctx.reply({
+      document: desdeDisco(archivo),
+      mimetype: archivo.mimetype,
+      fileName: archivo.fileName,
+      caption: [`📦 *${archivo.fileName}*`, archivo.sizeText ? `💾 ${archivo.sizeText}` : '']
+        .filter(Boolean)
+        .join('\n'),
+    })
+  } finally {
+    await archivo.borrar()
+  }
+}
+
+/** Spotify: API, respaldo de YouTube con el embed. */
+async function descargarSpotify(ctx, text, opciones) {
+  if (!isUrl(text)) throw new Error('Manda un enlace de Spotify.')
+
+  let info = null
+  try {
+    info = await apiGet('/api/spotifydl', { url: text })
+  } catch {
+    // La API puede fallar; se intenta el respaldo de abajo
+  }
+
+  if (info?.dl) {
+    const media = await downloadMedia(info.dl, { maxBytes: LIMITE.audio, ...opciones })
+    await enviarAudio(ctx, media, info.title ?? 'spotify')
+    return await ctx.reply(
+      [`🎧 *${info.title ?? 'Spotify'}*`, info.author ? `👤 ${info.author}` : '']
+        .filter(Boolean)
+        .join('\n'),
+    )
+  }
+
+  // Respaldo: /api/spotifydl devuelve dl:null casi siempre, asi que se saca
+  // el nombre de la cancion del embed de Spotify y se baja de YouTube.
+  const track = await datosSpotifyEmbed(text)
+  if (track) return await youtube(ctx, [track.cancion, track.artista].filter(Boolean).join(' '), 'audio', opciones)
+
+  throw new Error('La API no pudo descargar ese track de Spotify.')
 }
