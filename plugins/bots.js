@@ -1,5 +1,3 @@
-// Plugin "Bots": cuantos subbots hay y en que estado estan.
-//   .bots -> lista de subbots activos
 import { listSubbots, countSubbots } from '../lib/subbots.js'
 
 const STATUS = {

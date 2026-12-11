@@ -1,7 +1,9 @@
 // -------------------------------------------------------------
 //  config.js - todo lo configurable del bot vive aqui
 // -------------------------------------------------------------
-export default {
+import { applySettings } from './lib/settings.js'
+
+const config = {
   // -- Identidad ----------------------------------------------
   botName: '🐉 Goku Bot 🐉',
 
@@ -14,10 +16,28 @@ export default {
     '584125877491',
     '59163069329',
     '15414033148',
+    '573024412120',
   ],
 
+  // Creador del bot: la IA de Goku comparte este numero si alguien lo menciona.
+  creator: {
+    nombre: 'Wilker',
+    numero: '584125877491',
+  },
+
   // Si es true, el bot tambien responde a mensajes enviados desde su propia cuenta
-  respondToSelf: false,
+  respondToSelf: true,
+
+  // -- Host ---------------------------------------------------
+  // Datos del servidor donde corre el bot (.infohost).
+  // Si el panel publica estos datos en variables de entorno, se detectan solos.
+  // Si tu panel no los publica, escribelos a mano aqui.
+  host: {
+    nombre: '',   // ej. 'MiHosting'
+    panel: '',    // ej. 'Pterodactyl'
+    servidor: '', // ej. 'Nodo 3'
+    region: '',   // ej. 'EE.UU.'
+  },
 
   // -- Menu ---------------------------------------------------
   menu: {
@@ -26,7 +46,9 @@ export default {
     //   imagen -> .jpg .jpeg .png .webp .gif
     //   video  -> .mp4 .mov .webm .mkv .3gp
     // Dejalo vacio [] para enviar el menu solo en texto.
-    media: ['https://files.catbox.moe/0t63c5.jpg'],
+    // El menu usa siempre lib/goku.jpg. Esto es solo un respaldo si falta esa imagen.
+    // Usa un archivo local y liviano: un link pesado hace lento el menu.
+    media: ['./media/goku.jpg'],
     footer: '(c) 🐉 Goku Bot 🐉',
   },
 
@@ -88,3 +110,8 @@ export default {
     mainOnly: 'Este comando solo esta disponible en el bot principal.',
   },
 }
+
+// Aplica lo que el dueno cambio con .setprefix y .setname (database/settings.json)
+applySettings(config)
+
+export default config

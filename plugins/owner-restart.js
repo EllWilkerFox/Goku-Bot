@@ -1,5 +1,3 @@
-// Plugin "Restart": reinicia el bot completo (bot principal y subbots).
-//   .restart -> cierra todo y vuelve a arrancar
 import { reiniciar } from '../lib/reinicio.js'
 
 export default {
@@ -12,7 +10,6 @@ export default {
 
   async run({ reply, config }) {
     await reply(`♻️ Reiniciando *${config.botName}*...\nVuelvo en unos segundos 🐉.`)
-    // Pequena espera para que el mensaje salga antes de cerrar la conexion
     reiniciar('Reinicio pedido por el dueno')
   },
 }

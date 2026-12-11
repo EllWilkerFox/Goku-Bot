@@ -9,7 +9,7 @@ const GB = 1024 * MB
 
 export default {
   name: 'stats',
-  commands: ['stats', 'estado'],
+  commands: ['stats'],
   category: 'owner',
   description: 'Estado y contadores del bot',
   ownerOnly: true,

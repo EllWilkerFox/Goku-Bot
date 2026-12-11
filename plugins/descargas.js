@@ -9,10 +9,10 @@
 //   .mf <url>             -> archivo de MediaFire (scraper propio)
 //   .spotify <url>        -> audio de Spotify
 //   .descargas            -> lista de comandos
-import { apiGet, downloadMedia, downloadFirst } from '../lib/yosoyyo.js'
+import { apiGet, downloadMedia } from '../lib/yosoyyo.js'
 import { buscarYoutube, buscarVarios, descargarAudio, descargarVideo, olvidarDescarga, calentar } from '../lib/gura.js'
 import { downloadMediafire, esMediafire } from '../lib/mediafire.js'
-import { instagramRespaldo, facebookRespaldo } from '../lib/redes.js'
+import { instagramRespaldo } from '../lib/redes.js'
 import { anotarExito, anotarFallo, ordenar } from '../lib/fuentes.js'
 import { revisarLimite, LIMITE_DESCARGAS } from '../lib/limites.js'
 import { iniciarDescarga, terminarDescarga } from '../lib/descargas-activas.js'
@@ -38,7 +38,7 @@ const VIDEO_DOC_BYTES = 60 * MB
 // Scrapers que acepta la API: '' es el automatico
 const SCRAPERS = ['', 'ytmp3sc', 'cnv']
 
-const COMANDOS_DESCARGA = new Set(['play', 'mp3', 'play2', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify'])
+const COMANDOS_DESCARGA = new Set(['play', 'mp3', 'play2', 'ig', 'instagram', 'mf', 'mediafire', 'spotify'])
 
 const isUrl = (s) => /^https?:\/\//i.test(s)
 
@@ -531,7 +531,7 @@ async function buscarYSeleccionar(ctx, consulta) {
 
 export default {
   name: 'descargas',
-  commands: ['play', 'mp3', 'play2', 'buscar', 'ig', 'instagram', 'fb', 'facebook', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
+  commands: ['play', 'mp3', 'play2', 'buscar', 'ig', 'instagram', 'mf', 'mediafire', 'spotify', 'descargas', 'dl'],
   category: 'download',
   description: 'Descarga audio y video de YouTube, Instagram, Facebook, MediaFire y Spotify',
 
@@ -543,8 +543,6 @@ export default {
     buscar: 'elige entre 3 resultados',
     ig: 'foto o video de Instagram',
     instagram: 'igual que ig',
-    fb: 'video de Facebook',
-    facebook: 'igual que fb',
     mf: 'archivo de MediaFire',
     mediafire: 'igual que mf',
     spotify: 'audio de Spotify',
@@ -564,7 +562,6 @@ export default {
         `*${ctx.prefix}buscar <texto>* — elige entre 3 resultados`,
         `*${ctx.prefix}cancelar* — corta la descarga en curso`,
         `*${ctx.prefix}ig <link>* — foto o video de Instagram`,
-        `*${ctx.prefix}fb <link>* — video de Facebook`,
         `*${ctx.prefix}mf <link>* — archivo de MediaFire`,
         `*${ctx.prefix}spotify <link>* — audio de Spotify`,
       ].join('\n'))
@@ -596,7 +593,6 @@ export default {
       if (command === 'play' || command === 'mp3') resultado = await youtube(ctx, text, 'audio', opciones)
       else if (command === 'play2') resultado = await youtube(ctx, text, 'video', opciones)
       else if (command === 'ig' || command === 'instagram') resultado = await descargarInstagram(ctx, text, opciones)
-      else if (command === 'fb' || command === 'facebook') resultado = await descargarFacebook(ctx, text, opciones)
       else if (command === 'mf' || command === 'mediafire') resultado = await descargarMediafire(ctx, text)
       else if (command === 'spotify') resultado = await descargarSpotify(ctx, text, opciones)
 
@@ -679,42 +675,6 @@ async function descargarInstagram(ctx, text, opciones) {
     }
   }
   if (!enviados) throw new Error('No se pudo descargar ninguna foto o video.')
-}
-
-/** Facebook con respaldo del reproductor publico si la API no da enlaces. */
-async function descargarFacebook(ctx, text, opciones) {
-  if (!isUrl(text)) throw new Error('Manda un enlace de Facebook.')
-
-  let enlaces = []
-  let titulo = ''
-
-  try {
-    const info = await apiGet('/api/facebook', { url: text })
-    // El endpoint real devuelve { title, media: { video_hd, video_sd } }; la
-    // documentacion habla de links.HD/SD, asi que se aceptan los dos formatos.
-    enlaces = [
-      info?.links?.HD,
-      info?.media?.video_hd,
-      info?.links?.SD,
-      info?.media?.video_sd,
-    ].filter((u) => u && u !== 'null')
-    titulo = String(info?.title ?? info?.info?.title ?? '').trim()
-  } catch {
-    // Se intenta el respaldo de abajo
-  }
-
-  if (!enlaces.length) {
-    const respaldo = await facebookRespaldo(text)
-    enlaces = respaldo?.enlaces ?? []
-    if (!titulo) titulo = respaldo?.title ?? ''
-  }
-
-  if (!enlaces.length) throw new Error('No se encontro video en ese enlace.')
-
-  // A veces el titulo viene vacio o como "Sin titulo"
-  const caption = `🎬 *${/^(sin t[ií]tulo|)$/i.test(titulo) ? 'Facebook' : titulo}*`
-  const media = await downloadFirst(enlaces, { maxBytes: LIMITE.video, ...opciones })
-  return await enviarVideoOAchivo(ctx, media, { titulo: caption.replace(/^🎬 \*|\*$/g, ''), caption })
 }
 
 /** MediaFire: scraper propio y descarga a disco. */

@@ -1,9 +1,33 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { getPlugins } from '../lib/plugins.js'
 import { countSubbots } from '../lib/subbots.js'
-import { formatUptime, pick, toMedia } from '../lib/utils.js'
+import { formatUptime, pick } from '../lib/utils.js'
+
+const BOT_IMAGE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'goku.jpg')
+const cache = new Map()
+
+async function cargarMedia(src) {
+  const guardado = cache.get(src)
+  if (guardado) return guardado
+
+  let bytes
+  if (/^https?:\/\//i.test(src)) {
+    const res = await fetch(src, { signal: AbortSignal.timeout(8000) })
+    if (!res.ok) throw new Error('no se pudo descargar el medio')
+    bytes = Buffer.from(await res.arrayBuffer())
+  } else {
+    bytes = fs.readFileSync(path.resolve(src))
+  }
+
+  cache.set(src, bytes)
+  return bytes
+}
 
 const CATEGORY_ORDER = [
   'general',
+  'grupo',
   'info',
   'tools',
   'download',
@@ -23,6 +47,7 @@ const CATEGORY_ORDER = [
 
 const CATEGORY_ICONS = {
   general: '📌',
+  grupo: '👥',
   info: 'ℹ️',
   tools: '🧰',
   download: '📥',
@@ -82,8 +107,6 @@ export default {
       const rows = list
         .sort((a, b) => a.commands[0].localeCompare(b.commands[0]))
         .flatMap((p) => {
-          // Si el plugin trae una descripcion por comando, cada comando va en
-          // su propia linea con su texto. Si no, se listan juntos como antes.
           const propias = p.descriptions ?? {}
           const tienePropias = p.commands.some((c) => propias[c])
           if (tienePropias) {
@@ -128,6 +151,14 @@ export default {
       config.menu.footer,
     ].join('\n')
 
+    if (fs.existsSync(BOT_IMAGE)) {
+      try {
+        return await reply({ image: await cargarMedia(BOT_IMAGE), caption })
+      } catch {
+        return reply(caption)
+      }
+    }
+
     const media = config.menu?.media ?? []
     if (!media.length) return reply(caption)
 
@@ -135,7 +166,8 @@ export default {
     const ext = String(src).split('?')[0].split('.').pop().toLowerCase()
     const isVideo = ['mp4', 'mov', 'webm', 'mkv', '3gp'].includes(ext)
     try {
-      await reply(isVideo ? { video: toMedia(src), caption } : { image: toMedia(src), caption })
+      const bytes = await cargarMedia(src)
+      await reply(isVideo ? { video: bytes, caption } : { image: bytes, caption })
     } catch {
       await reply(caption)
     }
