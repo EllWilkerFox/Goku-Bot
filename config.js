@@ -17,7 +17,7 @@ const config = {
     '59163069329',
     '15414033148',
     '584125877491',
-    '584125877491',
+    '573024412120',
   ],
 
   // Creador del bot: la IA de Goku comparte este numero si alguien lo menciona.
@@ -27,7 +27,7 @@ const config = {
   },
 
   // Si es true, el bot tambien responde a mensajes enviados desde su propia cuenta
-  respondToSelf: false,
+  respondToSelf: true,
 
   // -- Host ---------------------------------------------------
   // Datos del servidor donde corre el bot (.infohost).
