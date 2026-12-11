@@ -385,7 +385,8 @@ export default {
         `*${ctx.prefix}fb <link>* — video de Facebook`,
         `*${ctx.prefix}mf <link>* — archivo de MediaFire`,
         `*${ctx.prefix}spotify <link>* — audio de Spotify`,
-        `*${ctx.prefix}tiktok <link>* — video de TikTok sin marca de agua`,
+        `*${ctx.prefix}tiktok <link>* — video de TikTok sin marca de agua y su audio`,
+        `*${ctx.prefix}tiktok audio <link>* — solo el audio de TikTok`,
       ].join('\n'))
     }
 
