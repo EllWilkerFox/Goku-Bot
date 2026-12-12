@@ -1,40 +1,47 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { downloadMedia } from '../lib/yosoyyo.js'
+import { buscarYoutube, descargarAudio, olvidarDescarga } from '../lib/gura.js'
+import { apiGet, downloadMedia } from '../lib/yosoyyo.js'
 
-// API de Wilker: busca en YouTube y saca el mp3.
-const API = 'https://api-wilker.onrender.com/api'
-const API_KEY = 'wilk_dvwilker2011'
-
-const TIMEOUT_BUSQUEDA_MS = 60_000
-const TIMEOUT_DESCARGA_MS = 120_000
-const TIMEOUT_AVISO_MS = 45_000
+// El audio sale de la misma descarga que usa .play (GURA y, si falla, YOSOYYO).
+// El Baileys se encarga de la llamada y ffmpeg convierte el archivo en stream.
 
 // La cancion se corta sola al terminar, con un margen para colgar a mano.
 const MARGEN_MS = 20_000
 const MIN_LLAMADA_MS = 60_000
 const MAX_LLAMADA_MS = 30 * 60_000
 
-const headers = { 'user-agent': 'Mozilla/5.0', accept: 'application/json' }
+const TIMEOUT_RESPALDO_MS = 60_000
 
 // Se guarda mientras dure la llamada: el archivo no se puede borrar antes.
 let llamada = null
 // Un cliente VoIP por socket (el motor tarda en levantar).
 let clienteVoip = null
 
+// 0 mp3, 1 m4a, 2 otro audio, 5 lo que no es audio
+const pesoAudio = (url) => {
+  try {
+    const mime = (new URL(url).searchParams.get('mime') ?? '').toLowerCase()
+    if (mime.startsWith('audio/mpeg')) return 0
+    if (mime.startsWith('audio/mp4')) return 1
+    if (mime.startsWith('audio/')) return 2
+    return mime ? 5 : 2
+  } catch {
+    return 2
+  }
+}
+
 const soloDigitos = (texto) => String(texto ?? '').replace(/\D/g, '')
 
 const esEnlace = (texto) => /^https?:\/\//i.test(String(texto ?? '').trim())
 
-const idDeEnlace = (texto) => {
-  const m = String(texto).match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([A-Za-z0-9_-]{6,})/)
-  return m?.[1] ?? null
-}
-
-const segundos = (n) => {
-  const v = Number(n)
-  if (!Number.isFinite(v) || v <= 0) return 0
-  return v
+/** "3:33" o "1:01:26" o 213 -> segundos */
+function segundos(valor) {
+  const numero = Number(valor)
+  if (Number.isFinite(numero) && numero > 0) return Math.round(numero)
+  const partes = String(valor ?? '').split(':').map(Number)
+  if (!partes.length || partes.some((n) => Number.isNaN(n))) return 0
+  return partes.reduce((total, n) => total * 60 + n, 0)
 }
 
 function numeroBonito(digitos) {
@@ -55,73 +62,78 @@ async function prepararFfmpeg() {
   }
 }
 
-async function pedirJson(url, timeoutMs) {
-  const res = await fetch(url, {
-    redirect: 'follow',
-    signal: AbortSignal.timeout(timeoutMs),
-    headers,
-  })
-
-  let data = null
+/** Pide el enlace del mp3 a GURA; si el guardado caduco, lo pide otra vez. */
+async function enlaceGura(url) {
   try {
-    data = await res.json()
-  } catch {}
-
-  if (!res.ok || data?.status === false) {
-    throw new Error(data?.error || data?.message || `La API respondio HTTP ${res.status}.`)
+    return await descargarAudio(url)
+  } catch {
+    olvidarDescarga(url, 'audio')
+    return descargarAudio(url)
   }
-  return data?.result ?? data
 }
 
-/** Busca en YouTube con la API de Wilker y devuelve el primer video. */
-async function buscarCancion(consulta) {
-  const data = await pedirJson(
-    `${API}/search/youtube?apikey=${API_KEY}&q=${encodeURIComponent(consulta)}`,
-    TIMEOUT_BUSQUEDA_MS,
+/** Respaldo de .play: la API de YOSOYYO con formato mp3. */
+async function bajarConRespaldo(candidato) {
+  const info = await apiGet(
+    '/api/youtube/v2',
+    { url: candidato.url, format: 'mp3', scraper: '' },
+    { timeoutMs: TIMEOUT_RESPALDO_MS },
   )
-  const videos = Array.isArray(data) ? data : (data?.videos ?? [])
-  const primero = videos.find((v) => v?.videoId || v?.url || v?.link)
-  if (!primero) throw new Error(`No encontre ninguna cancion para "${consulta}".`)
-  return {
-    videoId: primero.videoId ?? idDeEnlace(primero.url ?? primero.link),
-    titulo: primero.title ?? consulta,
-    duracion: segundos(primero.duration ?? primero.seconds),
+
+  const enlaces = (info?.results ?? [])
+    .filter((r) => r?.download)
+    .sort((a, b) => pesoAudio(a.download) - pesoAudio(b.download))
+  if (!enlaces.length) throw new Error('La API no devolvio el audio de esa cancion.')
+
+  let ultimoError = null
+  for (const enlace of enlaces.slice(0, 3)) {
+    try {
+      const media = await downloadMedia(enlace.download, { maxBytes: Infinity })
+      return {
+        media,
+        titulo: info?.title || candidato.titulo || 'Cancion',
+        duracion: segundos(info?.duration) || segundos(candidato.duracion),
+      }
+    } catch (e) {
+      ultimoError = e
+    }
   }
+  throw ultimoError ?? new Error('No se pudo descargar el audio de esa cancion.')
 }
 
-/** Pide el mp3 de un video a la API de Wilker. */
-async function pedirMp3(videoId) {
-  const enlace = `https://www.youtube.com/watch?v=${videoId}`
-  const data = await pedirJson(
-    `${API}/download/ytmp3?apikey=${API_KEY}&url=${encodeURIComponent(enlace)}`,
-    TIMEOUT_DESCARGA_MS,
-  )
-  const url = data?.download_url ?? data?.url ?? data?.download
-  if (!url) throw new Error('La API no devolvio el audio de esa cancion.')
-  return {
-    url,
-    titulo: data?.title ?? 'Cancion',
-    duracion: segundos(data?.duration),
-  }
-}
+/** Busca y baja el audio igual que .play, pero sin mandarlo al chat. */
+async function bajarCancion(entrada) {
+  const candidato = esEnlace(entrada)
+    ? { url: String(entrada).trim(), titulo: 'Cancion', duracion: '' }
+    : await buscarYoutube(entrada)
 
-async function bajarMp3(consulta) {
-  let cancion
-  if (esEnlace(consulta)) {
-    const id = idDeEnlace(consulta)
-    if (!id) throw new Error('Ese enlace no es de YouTube.')
-    cancion = { videoId: id, titulo: 'Cancion', duracion: 0 }
-  } else {
-    cancion = await buscarCancion(consulta)
+  if (!candidato?.url) throw new Error(`No encontre ninguna cancion para "${entrada}".`)
+
+  let info = null
+  try {
+    info = await enlaceGura(candidato.url)
+  } catch {
+    return bajarConRespaldo(candidato)
   }
 
-  if (!cancion.videoId) throw new Error('No encontre el video de esa cancion.')
-  const audio = await pedirMp3(cancion.videoId)
-  const media = await downloadMedia(audio.url, { maxBytes: 200 * 1024 * 1024 })
-  return {
-    media,
-    titulo: audio.titulo || cancion.titulo,
-    duracion: audio.duracion || cancion.duracion,
+  try {
+    const media = await downloadMedia(info.enlace, { maxBytes: Infinity })
+    return {
+      media,
+      titulo: info.titulo || candidato.titulo || 'Cancion',
+      duracion: segundos(info.duracion) || segundos(candidato.duracion),
+    }
+  } catch {
+    // El enlace guardado pudo caducar: se pide uno nuevo, una vez
+    olvidarDescarga(candidato.url, 'audio')
+    const nuevo = await descargarAudio(candidato.url).catch(() => null)
+    if (!nuevo?.enlace) return bajarConRespaldo(candidato)
+    const media = await downloadMedia(nuevo.enlace, { maxBytes: Infinity })
+    return {
+      media,
+      titulo: nuevo.titulo || info.titulo || candidato.titulo || 'Cancion',
+      duracion: segundos(nuevo.duracion) || segundos(info.duracion) || segundos(candidato.duracion),
+    }
   }
 }
 
@@ -164,7 +176,7 @@ export default {
   mainOnly: true,
 
   async run(ctx) {
-    const { sock, chat, reply, args, prefix, config } = ctx
+    const { sock, chat, reply, args, prefix } = ctx
     const texto = (args || []).join(' ').trim()
 
     if (/^(colgar|hangup|cortar|fin|stop)$/i.test(texto)) return colgar(ctx)
@@ -208,7 +220,7 @@ export default {
 
     let cancion = null
     try {
-      cancion = await bajarMp3(consulta)
+      cancion = await bajarCancion(consulta)
     } catch (e) {
       return editar(`❌ No se pudo preparar la cancion.\n${e.message}`)
     }
@@ -231,6 +243,7 @@ export default {
 
       await editar(`📞 Llamando a *${numeroBonito(numero)}*...`)
 
+      // El archivo va como fuente: ffmpeg lo convierte y lo manda en tiempo real.
       call = await voip.call(numero, {
         audioSource: cancion.media.path,
         durationMs: duracionLlamada(cancion.duracion),
