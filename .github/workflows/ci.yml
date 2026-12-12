@@ -1,0 +1,17 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # Las pruebas solo usan modulos internos de Node: no hace falta instalar
+      # las dependencias del bot (Baileys viene de un repositorio git).
+      - run: npm test

@@ -33,6 +33,7 @@ const CATEGORY_ORDER = [
   'download',
   'imagen',
   'sticker',
+  'subbots',
   'economia',
   'gacha',
   'diversion',
@@ -51,6 +52,7 @@ const CATEGORY_ICONS = {
   download: '📥',
   imagen: '🖼️',
   sticker: '🧩',
+  subbots: '🤖',
   economia: '💰',
   gacha: '🎴',
   diversion: '🎉',
@@ -72,13 +74,18 @@ export default {
     for (const p of getPlugins()) {
       if (p.hidden) continue
       const cat = (p.category || '').toLowerCase()
-      if (!cat || !CATEGORY_ORDER.includes(cat)) continue
+      if (!cat) continue
       if (!byCategory.has(cat)) byCategory.set(cat, [])
       byCategory.get(cat).push(p)
     }
 
+    // Las categorias nuevas que no estan en la lista van al final, no se pierden
+    const orden = (cat) => {
+      const i = CATEGORY_ORDER.indexOf(cat)
+      return i === -1 ? CATEGORY_ORDER.length : i
+    }
     const sortedCats = [...byCategory.keys()].sort(
-      (a, b) => CATEGORY_ORDER.indexOf(a) - CATEGORY_ORDER.indexOf(b)
+      (a, b) => orden(a) - orden(b) || a.localeCompare(b)
     )
 
     const filter = (args?.[0] || '').toLowerCase()

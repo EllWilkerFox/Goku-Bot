@@ -12,7 +12,8 @@ import {
   tmpFile,
   rmFiles,
   extractSource,
-  downloadSource,
+  downloadSourceToPath,
+  extDeMime,
   isVideoMime,
   isAudioMime,
 } from '../lib/sticker.js'
@@ -218,13 +219,13 @@ export default {
     }
 
     try {
-      const buf = await downloadSource(fuente, sock)
-      if (!buf?.length) return reply('❌ No se pudo descargar el medio.')
-      if (buf.length > MAX_BYTES) return reply('❌ Archivo muy grande (máx 20 MB).')
-
       const esVideo = isVideoMime(fuente.mime)
-      const entrada = temporal(esVideo ? '.mp4' : '.bin')
-      fs.writeFileSync(entrada, buf)
+      const entrada = temporal(extDeMime(fuente.mime, esVideo))
+      // Se baja directo a disco, sin cargar el medio entero en RAM
+      await downloadSourceToPath(fuente, entrada)
+      const tamano = fs.statSync(entrada).size
+      if (!tamano) return reply('❌ No se pudo descargar el medio.')
+      if (tamano > MAX_BYTES) return reply('❌ Archivo muy grande (máx 20 MB).')
 
       const info = await analizarArchivo(entrada)
       if (!info.tieneAudio) {

@@ -5,7 +5,8 @@ import {
   tmpFile,
   rmFiles,
   extractSource,
-  downloadSource,
+  downloadSourceToPath,
+  extDeMime,
   isVideoMime,
 } from '../lib/sticker.js'
 
@@ -53,13 +54,12 @@ export default {
     }
 
     try {
-      const buf = await downloadSource(fuente, sock)
-      if (!buf?.length) return reply('❌ No se pudo descargar el medio.')
-
       const esVideo = isVideoMime(fuente.mime)
-      const entrada = temporal(esVideo ? '.mp4' : '.img')
+      const entrada = temporal(extDeMime(fuente.mime, esVideo))
       const salida = temporal('.webp')
-      fs.writeFileSync(entrada, buf)
+      // Se baja directo a disco: un video de 20 MB no pasa por RAM
+      await downloadSourceToPath(fuente, entrada)
+      if (!fs.statSync(entrada).size) return reply('❌ No se pudo descargar el medio.')
 
       const filtroRecorte =
         'crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,format=rgba'
