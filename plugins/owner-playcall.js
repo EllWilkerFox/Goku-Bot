@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { buscarYoutube, descargarAudio, olvidarDescarga } from '../lib/gura.js'
 import { limitarMotorVoip } from '../lib/voip-hilos.js'
+import { borrarDeCache, marcarEnUso, liberarEnUso } from '../lib/cache-media.js'
 import { apiGet, downloadMedia } from '../lib/yosoyyo.js'
 import { logError } from '../lib/logger.js'
 
@@ -23,6 +24,19 @@ let clienteVoip = null
 const hora = () => new Date().toISOString().slice(11, 23)
 
 const memoriaMb = () => Math.round(process.memoryUsage().rss / 1048576)
+
+/** La cancion se borra del disco al terminar la llamada (y del cache). */
+async function borrarCancion(media, id) {
+  if (!media) return
+  try {
+    liberarEnUso(media.path)
+    await media.borrar()
+    await borrarDeCache(media.path)
+    log(id, `cancion borrada del disco: ${media.path}`)
+  } catch (e) {
+    log(id, `⚠️ no se pudo borrar la cancion: ${e.message}`)
+  }
+}
 
 /** Linea de log de un paso: `[playcall][bot] 12:34:56.789 texto` */
 function log(id, mensaje) {
@@ -324,7 +338,7 @@ export default {
       } catch (e) {
         if (/no tiene WhatsApp/i.test(e.message)) {
           log(id, `el numero ${numero} no tiene WhatsApp`)
-          await cancion.media.borrar().catch(() => {})
+          await borrarCancion(cancion.media, id)
           return editar(`❌ ${e.message}`)
         }
         log(id, `⚠️ no se pudo revisar el numero (se sigue igual): ${e.message}`)
@@ -343,10 +357,12 @@ export default {
       log(id, `llamada creada (id: ${call?.id ?? call?.callId ?? 'sin id'})`)
     } catch (e) {
       logFallo(id, 'crear la llamada', e)
-      await cancion.media.borrar().catch(() => {})
+      await borrarCancion(cancion.media, id)
       return editar(`❌ No se pudo llamar a *${numeroBonito(numero)}*.\n${e.message}`)
     }
 
+    // Mientras suena, el archivo no se puede borrar (ni con .clearcache)
+    marcarEnUso(cancion.media.path)
     llamada = { numero, titulo: cancion.titulo, media: cancion.media, call }
 
     // Avisa si la llamada suena pero el audio no arranca (el otro lado queda en "conectando").
@@ -363,7 +379,7 @@ export default {
       clearTimeout(avisoConexion)
       log(id, `llamada terminada (${motivo || 'sin motivo'})`)
       llamada = null
-      cancion.media.borrar().catch(() => {})
+      borrarCancion(cancion.media, id).catch(() => {})
       const razon = {
         hangup: 'colgada',
         remote_end: 'el otro numero colgo',
