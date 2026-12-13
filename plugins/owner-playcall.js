@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { buscarYoutube, descargarAudio, olvidarDescarga } from '../lib/gura.js'
+import { buscarYoutube, buscarVarios, descargarAudio, olvidarDescarga } from '../lib/gura.js'
 import { limitarMotorVoip } from '../lib/voip-hilos.js'
 import { obtenerMotor, guardarMotor } from '../lib/motor-llamadas.js'
 import { apiGet, downloadMedia } from '../lib/yosoyyo.js'
@@ -133,23 +133,9 @@ async function bajarConRespaldo(candidato, id) {
   throw ultimoError ?? new Error('No se pudo descargar el audio de esa cancion.')
 }
 
-/** Busca y baja el audio igual que .play, pero sin mandarlo al chat. */
-async function bajarCancion(entrada, id) {
-  log(id, `buscando: "${entrada}"`)
-  const candidato = esEnlace(entrada)
-    ? { url: String(entrada).trim(), titulo: 'Cancion', duracion: '' }
-    : await buscarYoutube(entrada)
-
-  if (!candidato?.url) throw new Error(`No encontre ninguna cancion para "${entrada}".`)
-  log(id, `encontrado: ${candidato.titulo || '(sin titulo)'} -> ${candidato.url}`)
-
-  let info = null
-  try {
-    info = await enlaceGura(candidato.url, id)
-  } catch (e) {
-    log(id, `GURA no dio el audio (${e.message}); se pasa al respaldo`)
-    return bajarConRespaldo(candidato, id)
-  }
+/** Baja el audio con GURA. Si el enlace falla, pide uno nuevo una vez. */
+async function bajarConGura(candidato, id) {
+  let info = await enlaceGura(candidato.url, id)
 
   try {
     const media = await downloadMedia(info.enlace, { maxBytes: Infinity })
@@ -167,7 +153,8 @@ async function bajarCancion(entrada, id) {
       logFallo(id, 'GURA (segundo enlace)', e2)
       return null
     })
-    if (!nuevo?.enlace) return bajarConRespaldo(candidato, id)
+    if (!nuevo?.enlace) throw e
+
     const media = await downloadMedia(nuevo.enlace, { maxBytes: Infinity })
     log(id, `GURA: audio bajado al segundo intento (${media.size} bytes, ${media.mimetype})`)
     return {
@@ -176,6 +163,53 @@ async function bajarCancion(entrada, id) {
       duracion: segundos(nuevo.duracion) || segundos(info.duracion) || segundos(candidato.duracion),
     }
   }
+}
+
+/**
+ * Lista de canciones a probar: el link tal cual, o los primeros resultados
+ * de la busqueda. YouTube bloquea la descarga de algunos videos (edad, pais,
+ * remixes): si el primero falla, se prueba el siguiente.
+ */
+async function candidatosDe(entrada, id) {
+  if (esEnlace(entrada)) {
+    return [{ url: String(entrada).trim(), titulo: 'Cancion', duracion: '' }]
+  }
+
+  log(id, `buscando: "${entrada}"`)
+  const lista = await buscarVarios(entrada, 3).catch(async (e) => {
+    log(id, `la busqueda de varios fallo (${e.message}); se pide solo el primero`)
+    const uno = await buscarYoutube(entrada)
+    return uno ? [uno] : []
+  })
+
+  const candidatos = lista.filter((v) => v?.url).slice(0, 3)
+  if (!candidatos.length) throw new Error(`No encontre ninguna cancion para "${entrada}".`)
+  for (const c of candidatos) log(id, `candidato: ${c.titulo || '(sin titulo)'} -> ${c.url}`)
+  return candidatos
+}
+
+/** Busca y baja el audio igual que .play, pero sin mandarlo al chat. */
+async function bajarCancion(entrada, id) {
+  const candidatos = await candidatosDe(entrada, id)
+  const fallos = []
+
+  for (const candidato of candidatos) {
+    for (const proveedor of ['gura', 'yosoyyo']) {
+      log(id, `probando ${proveedor} con "${candidato.titulo || candidato.url}"`)
+      try {
+        return proveedor === 'gura'
+          ? await bajarConGura(candidato, id)
+          : await bajarConRespaldo(candidato, id)
+      } catch (e) {
+        fallos.push(`${proveedor}: ${e.message}`)
+        log(id, `${proveedor} no sirvio para ese resultado (${e.message})`)
+      }
+    }
+  }
+
+  throw new Error(
+    `No se pudo descargar la cancion.\n${fallos.slice(0, 3).join('\n')}`,
+  )
 }
 
 // El motor manda el audio por el rele del Baileys, y eso usa @roamhq/wrtc.
