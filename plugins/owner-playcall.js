@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { buscarYoutube, descargarAudio, olvidarDescarga } from '../lib/gura.js'
 import { limitarMotorVoip } from '../lib/voip-hilos.js'
-import { borrarDeCache, marcarEnUso, liberarEnUso } from '../lib/cache-media.js'
+import { obtenerMotor, guardarMotor } from '../lib/motor-llamadas.js'
 import { apiGet, downloadMedia } from '../lib/yosoyyo.js'
 import { logError } from '../lib/logger.js'
 
@@ -18,25 +18,12 @@ const TIMEOUT_RESPALDO_MS = 60_000
 
 // Se guarda mientras dure la llamada: el archivo no se puede borrar antes.
 let llamada = null
-// Un cliente VoIP por socket (el motor tarda en levantar).
-let clienteVoip = null
+// Un cliente VoIP por socket (el motor tarda en levantar). Vive en lib/motor-llamadas.js
+// para que .borrarcache pueda apagarlo y recuperar su RAM.
 
 const hora = () => new Date().toISOString().slice(11, 23)
 
 const memoriaMb = () => Math.round(process.memoryUsage().rss / 1048576)
-
-/** La cancion se borra del disco al terminar la llamada (y del cache). */
-async function borrarCancion(media, id) {
-  if (!media) return
-  try {
-    liberarEnUso(media.path)
-    await media.borrar()
-    await borrarDeCache(media.path)
-    log(id, `cancion borrada del disco: ${media.path}`)
-  } catch (e) {
-    log(id, `⚠️ no se pudo borrar la cancion: ${e.message}`)
-  }
-}
 
 /** Linea de log de un paso: `[playcall][bot] 12:34:56.789 texto` */
 function log(id, mensaje) {
@@ -209,9 +196,10 @@ async function revisarWrtc(id) {
 
 /** Prende el motor de llamadas del Baileys sobre este socket. */
 async function motorLlamadas(sock, id) {
-  if (clienteVoip?.sock === sock) {
+  const listo = obtenerMotor(sock)
+  if (listo) {
     log(id, 'motor VoIP: ya estaba listo')
-    return clienteVoip.voip
+    return listo
   }
 
   log(id, 'motor VoIP: cargando Baileys')
@@ -228,7 +216,7 @@ async function motorLlamadas(sock, id) {
   const memoriaAntes = memoriaMb()
   const voip = new VoipClient()
   await voip.connectWithSocket(sock)
-  clienteVoip = { sock, voip }
+  guardarMotor(sock, voip)
   log(id, `motor VoIP: listo (RAM ${memoriaAntes} MB -> ${memoriaMb()} MB)`)
   return voip
 }
@@ -338,7 +326,7 @@ export default {
       } catch (e) {
         if (/no tiene WhatsApp/i.test(e.message)) {
           log(id, `el numero ${numero} no tiene WhatsApp`)
-          await borrarCancion(cancion.media, id)
+          await cancion.media.borrar().catch(() => {})
           return editar(`❌ ${e.message}`)
         }
         log(id, `⚠️ no se pudo revisar el numero (se sigue igual): ${e.message}`)
@@ -357,12 +345,10 @@ export default {
       log(id, `llamada creada (id: ${call?.id ?? call?.callId ?? 'sin id'})`)
     } catch (e) {
       logFallo(id, 'crear la llamada', e)
-      await borrarCancion(cancion.media, id)
+      await cancion.media.borrar().catch(() => {})
       return editar(`❌ No se pudo llamar a *${numeroBonito(numero)}*.\n${e.message}`)
     }
 
-    // Mientras suena, el archivo no se puede borrar (ni con .clearcache)
-    marcarEnUso(cancion.media.path)
     llamada = { numero, titulo: cancion.titulo, media: cancion.media, call }
 
     // Avisa si la llamada suena pero el audio no arranca (el otro lado queda en "conectando").
@@ -379,7 +365,7 @@ export default {
       clearTimeout(avisoConexion)
       log(id, `llamada terminada (${motivo || 'sin motivo'})`)
       llamada = null
-      borrarCancion(cancion.media, id).catch(() => {})
+      cancion.media.borrar().catch(() => {})
       const razon = {
         hangup: 'colgada',
         remote_end: 'el otro numero colgo',
