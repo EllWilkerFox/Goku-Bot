@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { buscarYoutube, descargarAudio, olvidarDescarga } from '../lib/gura.js'
+import { limitarMotorVoip } from '../lib/voip-hilos.js'
 import { apiGet, downloadMedia } from '../lib/yosoyyo.js'
 import { logError } from '../lib/logger.js'
 
@@ -20,6 +21,8 @@ let llamada = null
 let clienteVoip = null
 
 const hora = () => new Date().toISOString().slice(11, 23)
+
+const memoriaMb = () => Math.round(process.memoryUsage().rss / 1048576)
 
 /** Linea de log de un paso: `[playcall][bot] 12:34:56.789 texto` */
 function log(id, mensaje) {
@@ -207,10 +210,12 @@ async function motorLlamadas(sock, id) {
   }
 
   log(id, 'motor VoIP: conectando al socket')
+  limitarMotorVoip((texto) => log(id, texto))
+  const memoriaAntes = memoriaMb()
   const voip = new VoipClient()
   await voip.connectWithSocket(sock)
   clienteVoip = { sock, voip }
-  log(id, 'motor VoIP: listo')
+  log(id, `motor VoIP: listo (RAM ${memoriaAntes} MB -> ${memoriaMb()} MB)`)
   return voip
 }
 
@@ -330,6 +335,7 @@ export default {
       // El archivo va como fuente: ffmpeg lo convierte y lo manda en tiempo real.
       const duracion = duracionLlamada(cancion.duracion)
       log(id, `llamando a ${numero}: audio=${cancion.media.path}, duracion=${Math.round(duracion / 1000)}s`)
+      log(id, `RAM antes de la llamada: ${memoriaMb()} MB`)
       call = await voip.call(numero, {
         audioSource: cancion.media.path,
         durationMs: duracion,

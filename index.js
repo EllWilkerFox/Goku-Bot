@@ -1,3 +1,5 @@
+// Va primero: baja los hilos del motor de llamadas antes de cargar el Baileys.
+import './lib/voip-hilos.js'
 import fs from 'node:fs'
 import readline from 'node:readline/promises'
 import config from './config.js'
