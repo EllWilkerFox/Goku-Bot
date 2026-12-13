@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { buscarYoutube, descargarAudio, olvidarDescarga } from '../lib/gura.js'
 import { apiGet, downloadMedia } from '../lib/yosoyyo.js'
+import { logError } from '../lib/logger.js'
 
 // El audio sale de la misma descarga que usa .play (GURA y, si falla, YOSOYYO).
 // El Baileys se encarga de la llamada y ffmpeg convierte el archivo en stream.
@@ -17,6 +18,19 @@ const TIMEOUT_RESPALDO_MS = 60_000
 let llamada = null
 // Un cliente VoIP por socket (el motor tarda en levantar).
 let clienteVoip = null
+
+const hora = () => new Date().toISOString().slice(11, 23)
+
+/** Linea de log de un paso: `[playcall][bot] 12:34:56.789 texto` */
+function log(id, mensaje) {
+  console.log(`☎️ [playcall][${id}] ${hora()} ${mensaje}`)
+}
+
+/** Log de un fallo: una linea corta y el recuadro de error del bot. */
+function logFallo(id, donde, error) {
+  log(id, `❌ fallo en ${donde}: ${error?.message ?? error}`)
+  logError({ id, where: `playcall: ${donde}`, error })
+}
 
 // 0 mp3, 1 m4a, 2 otro audio, 5 lo que no es audio
 const pesoAudio = (url) => {
@@ -50,30 +64,41 @@ function numeroBonito(digitos) {
 }
 
 // El motor de llamadas abre `ffmpeg` desde el PATH. ffmpeg-static solo da la ruta.
-async function prepararFfmpeg() {
+async function prepararFfmpeg(id) {
   try {
     const { default: ruta } = await import('ffmpeg-static')
-    if (!ruta || !fs.existsSync(ruta)) return
+    if (!ruta || !fs.existsSync(ruta)) {
+      log(id, 'ffmpeg-static no esta instalado; se usa el ffmpeg del PATH')
+      return
+    }
     const carpeta = path.dirname(ruta)
     const partes = String(process.env.PATH || '').split(path.delimiter)
     if (!partes.includes(carpeta)) process.env.PATH = `${carpeta}${path.delimiter}${process.env.PATH || ''}`
-  } catch {
-    // sin ffmpeg-static: se usa el ffmpeg del sistema si existe
+    log(id, `ffmpeg listo: ${ruta}`)
+  } catch (e) {
+    log(id, `⚠️ no se pudo preparar ffmpeg-static: ${e.message}`)
   }
 }
 
 /** Pide el enlace del mp3 a GURA; si el guardado caduco, lo pide otra vez. */
-async function enlaceGura(url) {
+async function enlaceGura(url, id) {
+  log(id, 'GURA: pidiendo enlace de audio')
   try {
-    return await descargarAudio(url)
-  } catch {
+    const info = await descargarAudio(url)
+    log(id, `GURA: enlace listo (${info.duracion ?? '?'}s)`)
+    return info
+  } catch (e) {
+    log(id, `GURA fallo (${e.message}); se pide el enlace otra vez`)
     olvidarDescarga(url, 'audio')
-    return descargarAudio(url)
+    const info = await descargarAudio(url)
+    log(id, 'GURA: enlace listo al segundo intento')
+    return info
   }
 }
 
 /** Respaldo de .play: la API de YOSOYYO con formato mp3. */
-async function bajarConRespaldo(candidato) {
+async function bajarConRespaldo(candidato, id) {
+  log(id, 'respaldo YOSOYYO: pidiendo audio')
   const info = await apiGet(
     '/api/youtube/v2',
     { url: candidato.url, format: 'mp3', scraper: '' },
@@ -83,12 +108,14 @@ async function bajarConRespaldo(candidato) {
   const enlaces = (info?.results ?? [])
     .filter((r) => r?.download)
     .sort((a, b) => pesoAudio(a.download) - pesoAudio(b.download))
+  log(id, `respaldo YOSOYYO: ${enlaces.length} enlace(s) de audio`)
   if (!enlaces.length) throw new Error('La API no devolvio el audio de esa cancion.')
 
   let ultimoError = null
   for (const enlace of enlaces.slice(0, 3)) {
     try {
       const media = await downloadMedia(enlace.download, { maxBytes: Infinity })
+      log(id, `respaldo YOSOYYO: audio bajado (${media.size} bytes, ${media.mimetype})`)
       return {
         media,
         titulo: info?.title || candidato.titulo || 'Cancion',
@@ -96,39 +123,49 @@ async function bajarConRespaldo(candidato) {
       }
     } catch (e) {
       ultimoError = e
+      logFallo(id, 'respaldo YOSOYYO (descarga)', e)
     }
   }
   throw ultimoError ?? new Error('No se pudo descargar el audio de esa cancion.')
 }
 
 /** Busca y baja el audio igual que .play, pero sin mandarlo al chat. */
-async function bajarCancion(entrada) {
+async function bajarCancion(entrada, id) {
+  log(id, `buscando: "${entrada}"`)
   const candidato = esEnlace(entrada)
     ? { url: String(entrada).trim(), titulo: 'Cancion', duracion: '' }
     : await buscarYoutube(entrada)
 
   if (!candidato?.url) throw new Error(`No encontre ninguna cancion para "${entrada}".`)
+  log(id, `encontrado: ${candidato.titulo || '(sin titulo)'} -> ${candidato.url}`)
 
   let info = null
   try {
-    info = await enlaceGura(candidato.url)
-  } catch {
-    return bajarConRespaldo(candidato)
+    info = await enlaceGura(candidato.url, id)
+  } catch (e) {
+    log(id, `GURA no dio el audio (${e.message}); se pasa al respaldo`)
+    return bajarConRespaldo(candidato, id)
   }
 
   try {
     const media = await downloadMedia(info.enlace, { maxBytes: Infinity })
+    log(id, `GURA: audio bajado (${media.size} bytes, ${media.mimetype})`)
     return {
       media,
       titulo: info.titulo || candidato.titulo || 'Cancion',
       duracion: segundos(info.duracion) || segundos(candidato.duracion),
     }
-  } catch {
+  } catch (e) {
+    log(id, `GURA: la descarga fallo (${e.message}); se pide otro enlace`)
     // El enlace guardado pudo caducar: se pide uno nuevo, una vez
     olvidarDescarga(candidato.url, 'audio')
-    const nuevo = await descargarAudio(candidato.url).catch(() => null)
-    if (!nuevo?.enlace) return bajarConRespaldo(candidato)
+    const nuevo = await descargarAudio(candidato.url).catch((e2) => {
+      logFallo(id, 'GURA (segundo enlace)', e2)
+      return null
+    })
+    if (!nuevo?.enlace) return bajarConRespaldo(candidato, id)
     const media = await downloadMedia(nuevo.enlace, { maxBytes: Infinity })
+    log(id, `GURA: audio bajado al segundo intento (${media.size} bytes, ${media.mimetype})`)
     return {
       media,
       titulo: nuevo.titulo || info.titulo || candidato.titulo || 'Cancion',
@@ -138,9 +175,13 @@ async function bajarCancion(entrada) {
 }
 
 /** Prende el motor de llamadas del Baileys sobre este socket. */
-async function motorLlamadas(sock) {
-  if (clienteVoip?.sock === sock) return clienteVoip.voip
+async function motorLlamadas(sock, id) {
+  if (clienteVoip?.sock === sock) {
+    log(id, 'motor VoIP: ya estaba listo')
+    return clienteVoip.voip
+  }
 
+  log(id, 'motor VoIP: cargando Baileys')
   const baileys = await import('@whiskeysockets/baileys')
   const VoipClient = baileys.VoipClient ?? baileys.default?.VoipClient
   if (typeof VoipClient !== 'function') {
@@ -149,9 +190,11 @@ async function motorLlamadas(sock) {
     )
   }
 
+  log(id, 'motor VoIP: conectando al socket')
   const voip = new VoipClient()
   await voip.connectWithSocket(sock)
   clienteVoip = { sock, voip }
+  log(id, 'motor VoIP: listo')
   return voip
 }
 
@@ -161,8 +204,13 @@ function duracionLlamada(duracionSegundos) {
   return Math.min(Math.max(ms, MIN_LLAMADA_MS), MAX_LLAMADA_MS)
 }
 
-async function colgar({ reply }) {
-  if (!llamada?.call) return reply('☎️ No hay ninguna llamada en curso.')
+async function colgar({ reply, sock }) {
+  const id = sock?.botId ?? 'bot'
+  if (!llamada?.call) {
+    log(id, 'colgar: no hay llamada en curso')
+    return reply('☎️ No hay ninguna llamada en curso.')
+  }
+  log(id, `colgar: cortando la llamada con ${numeroBonito(llamada.numero)}`)
   llamada.call.end()
   return reply('☎️ Colgando la llamada...')
 }
@@ -177,11 +225,14 @@ export default {
 
   async run(ctx) {
     const { sock, chat, reply, args, prefix } = ctx
+    const id = sock.botId ?? 'bot'
     const texto = (args || []).join(' ').trim()
+    log(id, `comando recibido: "${texto}"`)
 
     if (/^(colgar|hangup|cortar|fin|stop)$/i.test(texto)) return colgar(ctx)
 
     if (!texto) {
+      log(id, 'sin argumentos: se manda la ayuda')
       return reply(
         [
           '🎧 *PLAYCALL*',
@@ -194,6 +245,7 @@ export default {
     }
 
     if (llamada?.call) {
+      log(id, `ya hay una llamada con ${numeroBonito(llamada.numero)}`)
       return reply(`⚠️ Ya hay una llamada con ${numeroBonito(llamada.numero)}. Usa *${prefix}playcall colgar*.`)
     }
 
@@ -202,6 +254,7 @@ export default {
     const consulta = resto.join('|').trim().replace(/^\|+/, '').trim()
 
     if (!numero || !consulta) {
+      log(id, `faltan datos (numero: "${numero}", cancion: "${consulta}")`)
       return reply(
         [
           '❌ Falta el numero o la cancion.',
@@ -211,44 +264,62 @@ export default {
     }
 
     if (numero.length < 8 || numero.length > 15) {
+      log(id, `numero invalido: ${numero} (${numero.length} digitos)`)
       return reply('❌ El numero esta mal. Escribelo sin + y con el codigo del pais.')
     }
 
+    log(id, `numero: ${numero}, cancion: "${consulta}"`)
     const aviso = await reply('🔎 Buscando la cancion...')
     const editar = (nuevo) =>
-      sock.sendMessage(chat, { text: nuevo, edit: aviso?.key }).catch(() => {})
+      sock.sendMessage(chat, { text: nuevo, edit: aviso?.key }).catch((e) => {
+        log(id, `no se pudo editar el aviso: ${e.message}`)
+      })
 
     let cancion = null
     try {
-      cancion = await bajarCancion(consulta)
+      cancion = await bajarCancion(consulta, id)
     } catch (e) {
+      logFallo(id, 'buscar/descargar la cancion', e)
       return editar(`❌ No se pudo preparar la cancion.\n${e.message}`)
     }
 
+    log(
+      id,
+      `cancion lista: "${cancion.titulo}" (${cancion.duracion || '?'}s), archivo: ${cancion.media.path}`,
+    )
+
     let call = null
     try {
-      await prepararFfmpeg()
-      const voip = await motorLlamadas(sock)
+      await prepararFfmpeg(id)
+      const voip = await motorLlamadas(sock, id)
       const destino = `${numero}@s.whatsapp.net`
 
       try {
+        log(id, `revisando si ${numeroBonito(numero)} tiene WhatsApp`)
         const [existe] = await sock.onWhatsApp(destino)
         if (existe && existe.exists === false) throw new Error('Ese numero no tiene WhatsApp.')
+        log(id, 'el numero tiene WhatsApp')
       } catch (e) {
         if (/no tiene WhatsApp/i.test(e.message)) {
+          log(id, `el numero ${numero} no tiene WhatsApp`)
           await cancion.media.borrar().catch(() => {})
           return editar(`❌ ${e.message}`)
         }
+        log(id, `⚠️ no se pudo revisar el numero (se sigue igual): ${e.message}`)
       }
 
       await editar(`📞 Llamando a *${numeroBonito(numero)}*...`)
 
       // El archivo va como fuente: ffmpeg lo convierte y lo manda en tiempo real.
+      const duracion = duracionLlamada(cancion.duracion)
+      log(id, `llamando a ${numero}: audio=${cancion.media.path}, duracion=${Math.round(duracion / 1000)}s`)
       call = await voip.call(numero, {
         audioSource: cancion.media.path,
-        durationMs: duracionLlamada(cancion.duracion),
+        durationMs: duracion,
       })
+      log(id, `llamada creada (id: ${call?.id ?? call?.callId ?? 'sin id'})`)
     } catch (e) {
+      logFallo(id, 'crear la llamada', e)
       await cancion.media.borrar().catch(() => {})
       return editar(`❌ No se pudo llamar a *${numeroBonito(numero)}*.\n${e.message}`)
     }
@@ -257,6 +328,7 @@ export default {
 
     const terminar = (motivo) => {
       if (llamada?.call !== call) return
+      log(id, `llamada terminada (${motivo || 'sin motivo'})`)
       llamada = null
       cancion.media.borrar().catch(() => {})
       const razon = {
@@ -270,10 +342,12 @@ export default {
     }
 
     call.on('ringing', () => {
+      log(id, 'estado: ringing (suena)')
       editar(`📞 Llamando a *${numeroBonito(numero)}*...\n🎵 ${llamada?.titulo ?? cancion.titulo}`).catch(() => {})
     })
 
     call.on('connected', () => {
+      log(id, 'estado: connected (el otro numero contesto, suena el audio)')
       editar(
         [
           `✅ En llamada con *${numeroBonito(numero)}*.`,
@@ -286,6 +360,7 @@ export default {
     call.on('ended', terminar)
 
     // No se espera a que termine: el comando ya respondio y el bot sigue normal.
-    call.waitForEnd?.().then(terminar).catch(() => {})
+    call.waitForEnd?.().then(terminar).catch((e) => logFallo(id, 'esperar el fin de la llamada', e))
+    log(id, 'comando listo: la llamada sigue en segundo plano')
   },
 }
