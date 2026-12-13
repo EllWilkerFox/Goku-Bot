@@ -174,6 +174,22 @@ async function bajarCancion(entrada, id) {
   }
 }
 
+// El motor manda el audio por el rele del Baileys, y eso usa @roamhq/wrtc.
+// Si falta, la llamada suena pero se queda en "conectando" y no hay voz.
+async function revisarWrtc(id) {
+  try {
+    const modulo = await import('@roamhq/wrtc')
+    const { RTCPeerConnection } = modulo.default ?? modulo
+    if (typeof RTCPeerConnection !== 'function') throw new Error('sin RTCPeerConnection')
+    log(id, 'wrtc listo (audio por el rele)')
+  } catch (e) {
+    logFallo(id, 'cargar @roamhq/wrtc', e)
+    throw new Error(
+      'Falta @roamhq/wrtc en el servidor: sin eso la llamada no pasa de "conectando".\nEjecuta: npm install',
+    )
+  }
+}
+
 /** Prende el motor de llamadas del Baileys sobre este socket. */
 async function motorLlamadas(sock, id) {
   if (clienteVoip?.sock === sock) {
@@ -291,6 +307,7 @@ export default {
     let call = null
     try {
       await prepararFfmpeg(id)
+      await revisarWrtc(id)
       const voip = await motorLlamadas(sock, id)
       const destino = `${numero}@s.whatsapp.net`
 
@@ -326,8 +343,18 @@ export default {
 
     llamada = { numero, titulo: cancion.titulo, media: cancion.media, call }
 
+    // Avisa si la llamada suena pero el audio no arranca (el otro lado queda en "conectando").
+    let conectado = false
+    const avisoConexion = setTimeout(() => {
+      if (!conectado) {
+        log(id, '⚠️ la llamada sigue sin conectar despues de 40 s; el audio no arranco')
+      }
+    }, 40_000)
+    avisoConexion.unref?.()
+
     const terminar = (motivo) => {
       if (llamada?.call !== call) return
+      clearTimeout(avisoConexion)
       log(id, `llamada terminada (${motivo || 'sin motivo'})`)
       llamada = null
       cancion.media.borrar().catch(() => {})
@@ -347,6 +374,8 @@ export default {
     })
 
     call.on('connected', () => {
+      conectado = true
+      clearTimeout(avisoConexion)
       log(id, 'estado: connected (el otro numero contesto, suena el audio)')
       editar(
         [
