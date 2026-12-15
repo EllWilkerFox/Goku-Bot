@@ -1,8 +1,10 @@
 // Plugin "TikTok Search": .tts <texto>
-// Busca videos en TikTok con la API de Wilker y envia los 5 primeros.
+// Busca videos en TikTok con la API de Wilker y envia los 4 primeros juntos
+// en un solo album de WhatsApp (no como mensajes sueltos).
 // Los resultados que traen download_url se descargan directo; si no, se pide
 // el enlace al endpoint de descarga de TikTok.
 import { downloadMedia } from '../lib/yosoyyo.js'
+import { sleep } from '../lib/utils.js'
 
 const API_BASE = 'https://api-wilker.onrender.com'
 const API_KEY = 'wilk_dvwilker2011'
@@ -12,7 +14,7 @@ const DESCARGAR = `${API_BASE}/api/download/tiktok`
 const MB = 1024 * 1024
 const LIMITE = 100 * MB
 const LIMITE_VIDEO = 60 * MB
-const CANTIDAD = 5
+const CANTIDAD = 4
 
 // Despierta la API (Render duerme y tarda ~50s en contestar la primera vez).
 async function despertar() {
@@ -116,30 +118,69 @@ async function bajarVideo(enlaces) {
   throw new Error(errores[0] || 'No se pudo descargar el video.')
 }
 
-async function enviar(ctx, media, caption, titulo) {
-  const mimetype = media.mimetype.startsWith('video/') ? media.mimetype : 'video/mp4'
-  try {
-    if (media.size > LIMITE_VIDEO) {
-      return await ctx.reply({
-        document: { url: media.path },
-        mimetype,
-        fileName: nombreArchivo(titulo),
-        caption: `${caption}\n📄 Pesa mas de ${Math.round(LIMITE_VIDEO / MB)} MB, va como documento.`,
-      })
-    }
-    return await ctx.reply({ video: { url: media.path }, mimetype, caption })
-  } finally {
-    await media.borrar()
+/**
+ * Baja el video de un resultado. Si la busqueda no trae enlace o el enlace
+ * falla (TikTok a veces da 403), pide uno nuevo al endpoint de descarga.
+ */
+async function bajarResultado(video) {
+  const directos = enlacesDe(video)
+  if (directos.length) {
+    try {
+      return await bajarVideo(directos)
+    } catch {}
   }
+  let ultimoError = null
+  for (let intento = 0; intento < 3; intento++) {
+    try {
+      const info = await enlaceDirecto(video.url)
+      return await bajarVideo(enlacesDe(info))
+    } catch (e) {
+      ultimoError = e
+      // TikTok a veces bloquea por unos segundos si se piden varios seguidos
+      await sleep(1500 * (intento + 1))
+    }
+  }
+  throw ultimoError || new Error('No se pudo descargar el video.')
+}
+
+const mimetypeVideo = (media) =>
+  media.mimetype.startsWith('video/') ? media.mimetype : 'video/mp4'
+
+async function enviarSuelto(ctx, media, caption, titulo) {
+  const mimetype = mimetypeVideo(media)
+  if (media.size > LIMITE_VIDEO) {
+    return await ctx.reply({
+      document: { url: media.path },
+      mimetype,
+      fileName: nombreArchivo(titulo),
+      caption: `${caption}\n📄 Pesa mas de ${Math.round(LIMITE_VIDEO / MB)} MB, va como documento.`,
+    })
+  }
+  return await ctx.reply({ video: { url: media.path }, mimetype, caption })
+}
+
+/** Manda todos los videos juntos en un album (una sola tarjeta agrupada). */
+async function enviarAlbum(ctx, items) {
+  return await ctx.sock.sendMessage(
+    ctx.chat,
+    {
+      album: items.map((item) => ({
+        video: { url: item.media.path },
+        mimetype: mimetypeVideo(item.media),
+        caption: item.caption,
+      })),
+    },
+    { quoted: ctx.m }
+  )
 }
 
 export default {
   name: 'tiktoksearch',
   commands: ['tts', 'tiktoksearch', 'ttsearch'],
   category: 'download',
-  description: 'Busca videos de TikTok y envia los 5 primeros',
+  description: 'Busca videos de TikTok y envia los 4 primeros juntos',
   descriptions: {
-    tts: 'busca en TikTok y envia 5 videos',
+    tts: 'busca en TikTok y envia 4 videos juntos',
     tiktoksearch: 'igual que tts',
     ttsearch: 'igual que tts',
   },
@@ -156,7 +197,7 @@ export default {
           `Uso: *${prefix}tts <busqueda>*`,
           `Ejemplo: *${prefix}tts yan block 222*`,
           '',
-          'Te envio los 5 videos que mas coinciden.',
+          `Te envio los ${CANTIDAD} videos que mas coinciden, juntos en un album.`,
         ].join('\n')
       )
     }
@@ -182,14 +223,16 @@ export default {
     const editar = (texto) =>
       ctx.sock
         .sendMessage(ctx.chat, { text: texto, edit: aviso?.key }, { quoted: ctx.m })
-        .catch(() => reply(texto))
+        .catch(() => {})
 
-    await editar(`🔎 *${consulta}*\nEnviando ${elegidos.length} videos de TikTok...`)
+    await editar(`🔎 *${consulta}*\nBajando ${elegidos.length} videos de TikTok...`)
 
-    let enviados = 0
+    // Primero se bajan todos; despues se mandan juntos en un solo album.
+    const listos = []
     const fallos = []
 
     for (const [i, video] of elegidos.entries()) {
+      await editar(`🔎 *${consulta}*\nBajando video ${i + 1} de ${elegidos.length}...`)
       const titulo = tituloLimpio(video)
       const autor = video?.author?.username ? `@${video.author.username}` : ''
       const caption = [
@@ -202,32 +245,44 @@ export default {
         .join('\n')
 
       try {
-        // Primero el enlace que ya trae la busqueda; si falla, se pide aparte.
-        // Los enlaces de TikTok caducan o dan 403 a veces: se reintenta con
-        // un enlace fresco una vez mas.
-        let media = null
-        const directos = enlacesDe(video)
-        if (directos.length) {
-          try {
-            media = await bajarVideo(directos)
-          } catch {}
-        }
-        for (let intento = 0; !media && intento < 2; intento++) {
-          const info = await enlaceDirecto(video.url)
-          media = await bajarVideo(enlacesDe(info))
-        }
-        await enviar(ctx, media, caption, titulo)
-        enviados++
+        const media = await bajarResultado(video)
+        listos.push({ media, caption, titulo })
       } catch (e) {
         fallos.push(`${titulo.slice(0, 40)}: ${e.message}`)
       }
     }
 
-    if (!enviados) {
-      return errorSinVideos(ctx, consulta, fallos)
-    }
+    try {
+      if (!listos.length) {
+        return await errorSinVideos(ctx, consulta, fallos)
+      }
 
-    await editar(`✅ Listo: ${enviados} de ${elegidos.length} videos de *${consulta}*.`)
+      await editar(`🔎 *${consulta}*\nEnviando ${listos.length} videos de TikTok...`)
+
+      let enviadoAlbum = false
+      if (listos.length >= 2) {
+        try {
+          await enviarAlbum(ctx, listos)
+          enviadoAlbum = true
+        } catch (e) {
+          // Si el telefono no acepta el album, se mandan de a uno y con pausa
+          console.log('[tts] album fallo, envio separado:', e?.message)
+        }
+      }
+
+      if (!enviadoAlbum) {
+        for (const [i, item] of listos.entries()) {
+          if (i > 0) await sleep(3000)
+          await enviarSuelto(ctx, item.media, item.caption, item.titulo)
+        }
+      }
+
+      await editar(`✅ Listo: ${listos.length} videos de *${consulta}*.`)
+    } finally {
+      for (const item of listos) {
+        await item.media.borrar().catch(() => {})
+      }
+    }
   },
 }
 
