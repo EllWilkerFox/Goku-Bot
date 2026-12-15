@@ -88,8 +88,8 @@ function extDeMime(mime) {
 }
 
 export default {
-  name: 'spotifydl',
-  commands: ['spotifydl', 'spdl', 'spd'],
+  name: 'spotify',
+  commands: ['spotify', 'spdl', 'spd'],
   category: 'download',
   description: 'Descarga el audio de una cancion de Spotify',
   descriptions: {
