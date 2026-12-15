@@ -1,10 +1,12 @@
-import axios from 'axios'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { createWriteStream } from 'node:fs'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 
 const API_URL = 'https://api-wilker.onrender.com/api/download/spotify'
+const API_BASE = 'https://api-wilker.onrender.com'
 const API_KEY = 'wilk_dvwilker2011v'
 const TIMEOUT = 45000
 const DESCARGA_TIMEOUT = 90000
@@ -33,20 +35,14 @@ function extDeMime(mime = '') {
 }
 
 async function descargarArchivo(url, destino) {
-  const res = await axios.get(url, {
-    responseType: 'stream',
-    timeout: DESCARGA_TIMEOUT,
-    maxContentLength: 200 * 1024 * 1024,
-    headers: {
-      'User-Agent': 'Mozilla/5.0',
-      'x-api-key': API_KEY,
-    },
+  const res = await fetch(url, {
+    redirect: 'follow',
+    signal: AbortSignal.timeout(DESCARGA_TIMEOUT),
+    headers: { 'User-Agent': 'Mozilla/5.0' },
   })
-  await new Promise((resolve, reject) => {
-    const stream = res.data.pipe(createWriteStream(destino))
-    stream.on('finish', resolve)
-    stream.on('error', reject)
-  })
+  if (!res.ok) throw new Error(`No se pudo descargar el archivo (HTTP ${res.status}).`)
+  if (!res.body) throw new Error('La descarga vino vacía.')
+  await pipeline(Readable.fromWeb(res.body), createWriteStream(destino))
   const stat = await fs.stat(destino)
   if (stat.size < 1000) throw new Error('Archivo vacío o corrupto.')
   return stat.size
@@ -110,34 +106,54 @@ export default {
     const archivos = []
 
     try {
-      const res = await axios.get(API_URL, {
-        params: { apikey: API_KEY, url: text },
-        headers: { 'x-api-key': API_KEY, 'User-Agent': 'Mozilla/5.0' },
-        timeout: TIMEOUT,
-        validateStatus: () => true,
+      const query = new URLSearchParams({ apikey: API_KEY, url: text }).toString()
+      const res = await fetch(`${API_URL}?${query}`, {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(TIMEOUT),
+        headers: { 'User-Agent': 'Mozilla/5.0', accept: 'application/json' },
       })
 
-      if (res.status !== 200 || !res.data?.status) {
-        const msg = res.data?.error || res.data?.message || `HTTP ${res.status}`
+      const texto = await res.text()
+      let data = null
+      try {
+        data = JSON.parse(texto)
+      } catch {}
+
+      if (res.status !== 200 || !data?.status) {
+        const msg = data?.error || data?.message || `HTTP ${res.status}`
         throw new Error(msg)
       }
 
-      const resultado = res.data.result || res.data
+      const resultado = data.result || data
+      const matched = resultado.matched || {}
 
-      const enlaceAudio =
-        resultado.dl ||
-        resultado.download_url ||
-        resultado.downloadUrl ||
-        resultado.url ||
-        resultado.audio
+      // La API devuelve el audio en result.matched (a veces como ruta relativa).
+      const enlaces = [
+        matched.download_url,
+        matched.stream_url,
+        resultado.dl,
+        resultado.download_url,
+        resultado.downloadUrl,
+        resultado.url,
+        resultado.audio,
+      ]
+        .filter(Boolean)
+        .map((u) => (/^https?:\/\//i.test(u) ? u : `${API_BASE}${u}`))
+      const enlaceAudio = [...new Set(enlaces)][0]
 
       const titulo =
         resultado.title ||
         resultado.titulo ||
         resultado.name ||
+        matched.title ||
         'Spotify Track'
 
-      const autor = resultado.author || resultado.artist || resultado.artista || null
+      const autor =
+        resultado.author ||
+        resultado.artist ||
+        resultado.artista ||
+        matched.artist ||
+        null
 
       if (!enlaceAudio) {
         throw new Error('La API no devolvió un enlace de descarga.')
@@ -146,9 +162,19 @@ export default {
       const tmp = path.join(os.tmpdir(), `spotify-${Date.now()}.mp3`)
       archivos.push(tmp)
 
-      const size = await descargarArchivo(enlaceAudio, tmp)
+      let size = null
+      let ultimoError = null
+      for (const enlace of [...new Set(enlaces)]) {
+        try {
+          size = await descargarArchivo(enlace, tmp)
+          break
+        } catch (e) {
+          ultimoError = e
+        }
+      }
+      if (size === null) throw ultimoError || new Error('No se pudo descargar el audio.')
 
-      await enviarAudio(ctx, tmp, 'audio/mpeg', titulo, size)
+      await enviarAudio(ctx, tmp, 'audio/mpeg', autor ? `${titulo} - ${autor}` : titulo, size)
       archivos.length = 0
 
       await sock.sendMessage(chat, {
@@ -156,6 +182,8 @@ export default {
           '🎧 *SPOTIFY*',
           `🎵 *${titulo}*`,
           autor ? `👤 ${autor}` : '',
+          resultado.spotifyUrl || text,
+          matched.source ? `ℹ️ Audio de ${matched.source}.` : '',
         ]
           .filter(Boolean)
           .join('\n'),
