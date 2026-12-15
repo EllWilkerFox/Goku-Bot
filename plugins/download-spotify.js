@@ -6,7 +6,7 @@ import { sleep } from '../lib/utils.js'
 
 const API_BASE = 'https://api-wilker.onrender.com'
 const API = `${API_BASE}/api/download/spotify`
-const API_KEY = 'wilk_dvwilker2011'
+const API_KEY = 'wilk_dvwilker2011v'
 
 const MB = 1024 * 1024
 const LIMITE = 100 * MB
