@@ -7,7 +7,7 @@ import { downloadMedia } from '../lib/yosoyyo.js'
 import { sleep } from '../lib/utils.js'
 
 const API_BASE = 'https://api-wilker.onrender.com'
-const API_KEY = 'wilk_dvwilker2011'
+const API_KEY = 'wilk_dvwilker2011v'
 const BUSCAR = `${API_BASE}/api/search/tiktok`
 const DESCARGAR = `${API_BASE}/api/download/tiktok`
 
