@@ -350,8 +350,8 @@ async function youtubeYosoyyo(ctx, entrada, tipo, estado, opciones) {
   )
 }
 
-async function youtube(ctx, entrada, tipo, opciones = {}) {
-  const estado = { tarjeta: false }
+export async function youtube(ctx, entrada, tipo, opciones = {}) {
+  const estado = { tarjeta: opciones.tarjeta === false }
   const fallos = []
 
   for (const proveedor of ['gura', 'yosoyyo']) {

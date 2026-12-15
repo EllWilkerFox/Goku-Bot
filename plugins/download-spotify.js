@@ -1,85 +1,96 @@
-import fs from 'node:fs/promises'
-import path from 'node:path'
-import os from 'node:os'
-import { createWriteStream } from 'node:fs'
-import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
+// Plugin .spotify / .sp: baja el audio real de una cancion de Spotify.
+// Antes se usaba el endpoint de Spotify de la API de Wilker, pero ese bajaba
+// audios del catalogo libre de Audius que muchas veces no eran la cancion
+// (ejemplo: "222" de Yan Block bajaba "222" de oshi). Ahora se lee el titulo
+// y los artistas del enlace de Spotify y se descarga el audio desde YouTube
+// con el mismo motor de .play.
+import { youtube } from './descargas.js'
+import { buscarVarios } from '../lib/gura.js'
 
-const API_URL = 'https://api-wilker.onrender.com/api/download/spotify'
-const API_BASE = 'https://api-wilker.onrender.com'
-const API_KEY = 'wilk_dvwilker2011v'
-const TIMEOUT = 45000
-const DESCARGA_TIMEOUT = 90000
+const TIMEOUT = 20000
+const MALAS = /\b(letra|lyrics?|slowed|reverb|sped up|speed up|clean|instrumental|karaoke)\b/i
 
-const MB = 1024 * 1024
-const VIDEO_DOC_BYTES = 60 * MB
+const norm = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+
+function palabras(s) {
+  return norm(s)
+    .split(/[^a-z0-9]+/)
+    .filter((p) => p.length > 1)
+}
+
+/** Elige el video de YouTube que mas coincide con la cancion (evita letras/slowed). */
+function mejorCandidato(lista, titulo, artistas) {
+  const tit = palabras(titulo)
+  const aut = artistas.map(norm)
+  const puntaje = (v) => {
+    const t = norm(v?.titulo)
+    const canal = norm(v?.canal)
+    let p = 0
+    if (MALAS.test(t)) p -= 10
+    for (const w of tit) if (t.includes(w)) p += 2
+    for (const a of aut) if (t.includes(a) || canal.includes(a)) p += 2
+    if (aut.some((a) => canal === a)) p += 3
+    return p
+  }
+  return [...lista].sort((a, b) => puntaje(b) - puntaje(a))[0]
+}
 
 const isUrl = (s) => /^https?:\/\//i.test(s)
 
-function nombreArchivo(titulo, ext = 'mp3') {
-  const limpio = String(titulo || 'spotify')
-    .replace(/[\\/:*?"<>|]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 60)
-  return `${limpio || 'spotify'}.${ext}`
+function idDeTrack(texto) {
+  const s = String(texto || '').trim()
+  const m =
+    s.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]+)/i) ||
+    s.match(/spotify:track:([A-Za-z0-9]+)/i)
+  return m ? m[1] : null
 }
 
-function extDeMime(mime = '') {
-  if (/mpeg|mp3/.test(mime)) return 'mp3'
-  if (/mp4|m4a/.test(mime)) return 'm4a'
-  if (/webm/.test(mime)) return 'webm'
-  if (/ogg/.test(mime)) return 'ogg'
-  if (/wav/.test(mime)) return 'wav'
-  return 'mp3'
-}
+async function datosTrack(idTrack) {
+  const url = `https://open.spotify.com/track/${idTrack}`
+  const headers = { 'User-Agent': 'Mozilla/5.0' }
 
-async function descargarArchivo(url, destino) {
-  const res = await fetch(url, {
-    redirect: 'follow',
-    signal: AbortSignal.timeout(DESCARGA_TIMEOUT),
-    headers: { 'User-Agent': 'Mozilla/5.0' },
-  })
-  if (!res.ok) throw new Error(`No se pudo descargar el archivo (HTTP ${res.status}).`)
-  if (!res.body) throw new Error('La descarga vino vacía.')
-  await pipeline(Readable.fromWeb(res.body), createWriteStream(destino))
-  const stat = await fs.stat(destino)
-  if (stat.size < 1000) throw new Error('Archivo vacío o corrupto.')
-  return stat.size
-}
+  const [resOembed, resEmbed] = await Promise.all([
+    fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`, {
+      signal: AbortSignal.timeout(TIMEOUT),
+      headers: { ...headers, accept: 'application/json' },
+    }).catch(() => null),
+    fetch(`https://open.spotify.com/embed/track/${idTrack}`, {
+      signal: AbortSignal.timeout(TIMEOUT),
+      headers,
+    }).catch(() => null),
+  ])
 
-async function enviarAudio(ctx, ruta, mimetype, titulo, size) {
-  const mt = mimetype?.startsWith('audio/') ? mimetype : 'audio/mpeg'
-  const esPesado = size > VIDEO_DOC_BYTES
-  try {
-    if (esPesado) {
-      return await ctx.reply({
-        document: { url: ruta },
-        mimetype: mt,
-        fileName: nombreArchivo(titulo, extDeMime(mt)),
-        caption: [
-          `🎧 *${titulo}*`,
-          `📄 Pesa ${(size / MB).toFixed(1)} MB, va como documento.`,
-        ].join('\n'),
-      })
-    }
-
-    await ctx.reply({
-      audio: { url: ruta },
-      mimetype: mt,
-      ptt: false,
-      fileName: nombreArchivo(titulo, extDeMime(mt)),
-    })
-  } finally {
-    await fs.unlink(ruta).catch(() => {})
+  let titulo = null
+  let imagen = null
+  if (resOembed?.ok) {
+    const data = await resOembed.json().catch(() => null)
+    titulo = data?.title || null
+    imagen = data?.thumbnail_url || null
   }
+
+  const artistas = []
+  if (resEmbed?.ok) {
+    const html = await resEmbed.text().catch(() => '')
+    const re = /"name":"([^"]+)","uri":"spotify:artist:/g
+    let m
+    while ((m = re.exec(html)) && artistas.length < 4) {
+      const nombre = m[1].replace(/\\u0026/g, '&').replace(/\\(.)/g, '$1')
+      if (!artistas.includes(nombre)) artistas.push(nombre)
+    }
+  }
+
+  return { titulo, artistas, imagen, url }
 }
 
 export default {
   name: 'spotify',
   commands: ['spotify', 'sp'],
   category: 'download',
-  description: 'Descarga audio de Spotify',
+  description: 'Descarga el audio de una cancion de Spotify',
 
   descriptions: {
     spotify: 'audio de Spotify',
@@ -102,104 +113,57 @@ export default {
 
     if (!isUrl(text)) return reply('Manda un enlace de Spotify.')
 
+    const idTrack = idDeTrack(text)
+    if (!idTrack) return reply('Manda el enlace de una *cancion* de Spotify (open.spotify.com/track/...).')
+
     const aviso = await reply('⏳ Descargando...')
-    const archivos = []
+    const editar = (contenido) =>
+      sock.sendMessage(chat, { ...contenido, edit: aviso?.key }, { quoted: ctx.m }).catch(() => {})
 
     try {
-      const query = new URLSearchParams({ apikey: API_KEY, url: text }).toString()
-      const res = await fetch(`${API_URL}?${query}`, {
-        redirect: 'follow',
-        signal: AbortSignal.timeout(TIMEOUT),
-        headers: { 'User-Agent': 'Mozilla/5.0', accept: 'application/json' },
+      await editar({ text: '🔎 Leyendo la cancion de Spotify...' })
+      const track = await datosTrack(idTrack)
+      const titulo = track.titulo || 'Spotify Track'
+      const autor = track.artistas.join(', ')
+      if (!track.titulo) throw new Error('No se pudo leer la cancion de Spotify.')
+
+      await editar({
+        text: `🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n⏳ Buscando y bajando el audio...`,
       })
 
-      const texto = await res.text()
-      let data = null
-      try {
-        data = JSON.parse(texto)
-      } catch {}
+      // Busca en YouTube y elige la version que mas coincide con la cancion.
+      const consulta = `${titulo} ${autor}`.trim()
+      const lista = await buscarVarios(consulta, 8).catch(() => [])
+      const elegido = lista.length ? mejorCandidato(lista, titulo, track.artistas) : null
 
-      if (res.status !== 200 || !data?.status) {
-        const msg = data?.error || data?.message || `HTTP ${res.status}`
-        throw new Error(msg)
+      if (elegido?.titulo) {
+        await editar({
+          text: [
+            `🎵 *${titulo}*`,
+            autor ? `👤 ${autor}` : '',
+            `🎬 ${elegido.titulo}`,
+            '⏳ Bajando el audio...',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        })
       }
 
-      const resultado = data.result || data
-      const matched = resultado.matched || {}
+      // Descarga el audio real de la cancion desde YouTube (motor de .play).
+      await youtube(ctx, elegido?.url || consulta, 'audio', { tarjeta: false })
 
-      // La API devuelve el audio en result.matched (a veces como ruta relativa).
-      const enlaces = [
-        matched.download_url,
-        matched.stream_url,
-        resultado.dl,
-        resultado.download_url,
-        resultado.downloadUrl,
-        resultado.url,
-        resultado.audio,
-      ]
-        .filter(Boolean)
-        .map((u) => (/^https?:\/\//i.test(u) ? u : `${API_BASE}${u}`))
-      const enlaceAudio = [...new Set(enlaces)][0]
-
-      const titulo =
-        resultado.title ||
-        resultado.titulo ||
-        resultado.name ||
-        matched.title ||
-        'Spotify Track'
-
-      const autor =
-        resultado.author ||
-        resultado.artist ||
-        resultado.artista ||
-        matched.artist ||
-        null
-
-      if (!enlaceAudio) {
-        throw new Error('La API no devolvió un enlace de descarga.')
-      }
-
-      const tmp = path.join(os.tmpdir(), `spotify-${Date.now()}.mp3`)
-      archivos.push(tmp)
-
-      let size = null
-      let ultimoError = null
-      for (const enlace of [...new Set(enlaces)]) {
-        try {
-          size = await descargarArchivo(enlace, tmp)
-          break
-        } catch (e) {
-          ultimoError = e
-        }
-      }
-      if (size === null) throw ultimoError || new Error('No se pudo descargar el audio.')
-
-      await enviarAudio(ctx, tmp, 'audio/mpeg', autor ? `${titulo} - ${autor}` : titulo, size)
-      archivos.length = 0
-
-      await sock.sendMessage(chat, {
+      await editar({
         text: [
           '🎧 *SPOTIFY*',
           `🎵 *${titulo}*`,
           autor ? `👤 ${autor}` : '',
-          resultado.spotifyUrl || text,
-          matched.source ? `ℹ️ Audio de ${matched.source}.` : '',
+          track.url,
         ]
           .filter(Boolean)
           .join('\n'),
-        edit: aviso.key,
       })
     } catch (e) {
-      await sock
-        .sendMessage(chat, {
-          text: `❌ No se pudo descargar.\n${e.message}`,
-          edit: aviso.key,
-        })
-        .catch(() => {})
-    } finally {
-      for (const f of archivos) {
-        await fs.unlink(f).catch(() => {})
-      }
+      await editar({ text: `❌ No se pudo descargar.\n${e.message}` })
     }
   },
 }
