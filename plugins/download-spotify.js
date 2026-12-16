@@ -110,13 +110,10 @@ export default {
 
     const urlTrack = `https://open.spotify.com/track/${idTrack}`
 
-    const aviso = await reply('⏳ Descargando...')
-    const editar = (contenido) =>
-      sock.sendMessage(chat, { ...contenido, edit: aviso?.key }, { quoted: ctx.m }).catch(() => {})
+    // Reaccion de lupa al mensaje del usuario (sin texto de "leyendo").
+    await sock.sendMessage(chat, { react: { text: '🔎', key: ctx.m?.key } }, { quoted: ctx.m }).catch(() => {})
 
     try {
-      await editar({ text: '🔎 Leyendo la cancion de Spotify...' })
-
       const [track, api] = await Promise.all([
         datosTrack(idTrack).catch(() => ({ titulo: null, artistas: [], imagen: null, url: urlTrack })),
         apiSpotify(urlTrack),
@@ -159,10 +156,8 @@ export default {
           await media.borrar().catch(() => {})
         }
       }
-
-      await editar({ text: `✅ Listo: *${titulo}*` })
     } catch (e) {
-      await editar({ text: `❌ No se pudo descargar.\n${e.message}` })
+      await reply(`❌ No se pudo descargar.\n${e.message}`)
     }
   },
 }
