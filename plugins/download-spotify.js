@@ -114,7 +114,6 @@ export default {
     const editar = (contenido) =>
       sock.sendMessage(chat, { ...contenido, edit: aviso?.key }, { quoted: ctx.m }).catch(() => {})
 
-    let media = null
     try {
       await editar({ text: '🔎 Leyendo la cancion de Spotify...' })
 
@@ -130,39 +129,40 @@ export default {
 
       if (!api?.download_url) throw new Error('La API no devolvio un enlace de descarga.')
 
-      await editar({
-        text: `🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n⏳ Bajando el audio...`,
-      })
-
-      // Muestra la portada (FT) de la cancion.
+      // Primero la portada (FT) con el texto; el audio va despues.
       if (imagen) {
         await ctx.reply({ image: { url: imagen }, caption: `🎧 *SPOTIFY*\n🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n${urlTrack}` }).catch(() => {})
+      } else {
+        await ctx.reply(`🎧 *SPOTIFY*\n🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n${urlTrack}`).catch(() => {})
       }
 
-      media = await downloadMedia(api.download_url, { maxBytes: 100 * MB })
+      // Envia el audio directo desde la URL de la API (mas rapido, sin descargar a disco).
+      try {
+        await ctx.reply({
+          audio: { url: api.download_url },
+          mimetype: 'audio/mpeg',
+          ptt: false,
+          fileName: `${titulo}.mp3`,
+        })
+      } catch {
+        // Si el envio directo falla, se descarga a disco y se envia.
+        const media = await downloadMedia(api.download_url, { maxBytes: 100 * MB })
+        try {
+          const mimetype = media.mimetype.startsWith('audio/') ? media.mimetype : 'audio/mpeg'
+          await ctx.reply({
+            audio: { url: media.path },
+            mimetype,
+            ptt: false,
+            fileName: `${titulo}.mp3`,
+          })
+        } finally {
+          await media.borrar().catch(() => {})
+        }
+      }
 
-      const mimetype = media.mimetype.startsWith('audio/') ? media.mimetype : 'audio/mpeg'
-      await ctx.reply({
-        audio: { url: media.path },
-        mimetype,
-        ptt: false,
-        fileName: `${titulo}.mp3`,
-      })
-
-      await editar({
-        text: [
-          '🎧 *SPOTIFY*',
-          `🎵 *${titulo}*`,
-          autor ? `👤 ${autor}` : '',
-          urlTrack,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      })
+      await editar({ text: `✅ Listo: *${titulo}*` })
     } catch (e) {
       await editar({ text: `❌ No se pudo descargar.\n${e.message}` })
-    } finally {
-      if (media) await media.borrar().catch(() => {})
     }
   },
 }
