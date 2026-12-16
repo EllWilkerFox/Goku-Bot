@@ -1,14 +1,39 @@
-// Plugin .spotify / .sp: baja el audio de una cancion de Spotify.
-// Usa el endpoint de descarga de Spotify de la API de Wilker (que ya devuelve
-// el audio real) y muestra la portada (FT) de la cancion.
-import { downloadMedia } from '../lib/yosoyyo.js'
+// Plugin .spotify / .sp: muestra la portada de Spotify y descarga el audio real.
+// La portada y los datos salen de Spotify (oEmbed + embed). El audio se busca
+// en YouTube con el mismo motor de .play.
+import { youtube } from './descargas.js'
+import { buscarVarios } from '../lib/gura.js'
 
-const API_BASE = 'https://api-wilker.onrender.com'
-const API_KEY = 'wilk_dvwilker2011v'
-const ENDPOINT = `${API_BASE}/api/download/spotify`
-const TIMEOUT = 90000
+const TIMEOUT = 20000
+const MALAS = /\b(letra|lyrics?|slowed|reverb|sped up|speed up|clean|instrumental|karaoke)\b/i
 
-const MB = 1024 * 1024
+const norm = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+
+function palabras(s) {
+  return norm(s)
+    .split(/[^a-z0-9]+/)
+    .filter((p) => p.length > 1)
+}
+
+function mejorCandidato(lista, titulo, artistas) {
+  const tit = palabras(titulo)
+  const aut = artistas.map(norm)
+  const puntaje = (v) => {
+    const t = norm(v?.titulo)
+    const canal = norm(v?.canal)
+    let p = 0
+    if (MALAS.test(t)) p -= 10
+    for (const w of tit) if (t.includes(w)) p += 2
+    for (const a of aut) if (t.includes(a) || canal.includes(a)) p += 2
+    if (aut.some((a) => canal === a)) p += 3
+    return p
+  }
+  return [...lista].sort((a, b) => puntaje(b) - puntaje(a))[0]
+}
 
 const isUrl = (s) => /^https?:\/\//i.test(s)
 
@@ -20,18 +45,17 @@ function idDeTrack(texto) {
   return m ? m[1] : null
 }
 
-/** Lee titulo, artistas y portada del enlace de Spotify (oEmbed + embed). */
 async function datosTrack(idTrack) {
   const url = `https://open.spotify.com/track/${idTrack}`
   const headers = { 'User-Agent': 'Mozilla/5.0' }
 
   const [resOembed, resEmbed] = await Promise.all([
     fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`, {
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(TIMEOUT),
       headers: { ...headers, accept: 'application/json' },
     }).catch(() => null),
     fetch(`https://open.spotify.com/embed/track/${idTrack}`, {
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(TIMEOUT),
       headers,
     }).catch(() => null),
   ])
@@ -56,26 +80,6 @@ async function datosTrack(idTrack) {
   }
 
   return { titulo, artistas, imagen, url }
-}
-
-/** Pide el audio a la API de Wilker. */
-async function apiSpotify(urlTrack) {
-  const params = new URLSearchParams({ apikey: API_KEY, url: urlTrack })
-  const res = await fetch(`${ENDPOINT}?${params.toString()}`, {
-    redirect: 'follow',
-    signal: AbortSignal.timeout(TIMEOUT),
-    headers: { 'user-agent': 'Mozilla/5.0', accept: 'application/json' },
-  })
-
-  const texto = await res.text()
-  let data = null
-  try {
-    data = JSON.parse(texto)
-  } catch {}
-
-  if (!res.ok) throw new Error(data?.error || data?.message || `La API respondio HTTP ${res.status}.`)
-  if (!data || data.status === false) throw new Error(data?.error || data?.message || 'La API no devolvio datos.')
-  return data.result ?? data
 }
 
 export default {
@@ -108,46 +112,27 @@ export default {
     const idTrack = idDeTrack(text)
     if (!idTrack) return reply('Manda el enlace de una *cancion* de Spotify (open.spotify.com/track/...).')
 
-    const urlTrack = `https://open.spotify.com/track/${idTrack}`
-
-    // Reaccion de lupa al mensaje del usuario.
     await sock.sendMessage(chat, { react: { text: '🔎', key: ctx.m?.key } }, { quoted: ctx.m }).catch(() => {})
 
-    let media = null
     try {
-      const [track, api] = await Promise.all([
-        datosTrack(idTrack).catch(() => ({ titulo: null, artistas: [], imagen: null, url: urlTrack })),
-        apiSpotify(urlTrack),
-      ])
+      const track = await datosTrack(idTrack)
+      const titulo = track.titulo || 'Spotify Track'
+      const autor = track.artistas.join(', ')
+      if (!track.titulo) throw new Error('No se pudo leer la cancion de Spotify.')
 
-      const titulo = track.titulo || api?.title || 'Spotify Track'
-      const artistas = track.artistas.length ? track.artistas : (api?.artist ? [api.artist] : [])
-      const autor = artistas.join(', ')
-      const imagen = track.imagen || api?.thumbnail || null
-
-      if (!api?.download_url) throw new Error('La API no devolvio un enlace de descarga.')
-
-      // Primero la portada (FT) con el texto; el audio va despues.
-      if (imagen) {
-        await ctx.reply({ image: { url: imagen }, caption: `🎧 *SPOTIFY*\n🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n${urlTrack}` }).catch(() => {})
+      if (track.imagen) {
+        await ctx.reply({ image: { url: track.imagen }, caption: `🎧 *SPOTIFY*\n🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n${track.url}` }).catch(() => {})
       } else {
-        await ctx.reply(`🎧 *SPOTIFY*\n🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n${urlTrack}`).catch(() => {})
+        await ctx.reply(`🎧 *SPOTIFY*\n🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n${track.url}`).catch(() => {})
       }
 
-      // Descarga el audio a disco y lo envia (como en la version que funcionaba).
-      media = await downloadMedia(api.download_url, { maxBytes: 100 * MB })
+      const consulta = `${titulo} ${autor}`.trim()
+      const lista = await buscarVarios(consulta, 8).catch(() => [])
+      const elegido = lista.length ? mejorCandidato(lista, titulo, track.artistas) : null
 
-      const mimetype = media.mimetype.startsWith('audio/') ? media.mimetype : 'audio/mpeg'
-      await ctx.reply({
-        audio: { url: media.path },
-        mimetype,
-        ptt: false,
-        fileName: `${titulo}.mp3`,
-      })
+      await youtube(ctx, elegido?.url || consulta, 'audio', { tarjeta: false })
     } catch (e) {
       await reply(`❌ No se pudo descargar.\n${e.message}`)
-    } finally {
-      if (media) await media.borrar().catch(() => {})
     }
   },
 }
