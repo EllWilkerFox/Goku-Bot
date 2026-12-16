@@ -110,36 +110,28 @@ export default {
 
     const urlTrack = `https://open.spotify.com/track/${idTrack}`
 
-    // Reaccion de lupa al mensaje del usuario (instantanea).
+    // Reaccion de lupa al mensaje del usuario (sin texto de "leyendo").
     await sock.sendMessage(chat, { react: { text: '🔎', key: ctx.m?.key } }, { quoted: ctx.m }).catch(() => {})
 
-    // Lanza ambas en paralelo.
-    const promesaTrack = datosTrack(idTrack).catch(() => ({ titulo: null, artistas: [], imagen: null, url: urlTrack }))
-    const promesaApi = apiSpotify(urlTrack)
-
-    // En cuanto se tiene la portada, se envia (sin esperar a la API de descarga).
-    let track
     try {
-      track = await promesaTrack
-    } catch {
-      track = { titulo: null, artistas: [], imagen: null, url: urlTrack }
-    }
-    const titulo0 = track.titulo || 'Spotify Track'
-    const autor0 = track.artistas.join(', ')
-    if (track.imagen) {
-      await ctx.reply({ image: { url: track.imagen }, caption: `🎧 *SPOTIFY*\n🎵 *${titulo0}*${autor0 ? `\n👤 ${autor0}` : ''}\n${urlTrack}` }).catch(() => {})
-    } else {
-      await ctx.reply(`🎧 *SPOTIFY*\n🎵 *${titulo0}*${autor0 ? `\n👤 ${autor0}` : ''}\n${urlTrack}`).catch(() => {})
-    }
-
-    // Ahora espera el enlace de audio y lo envia.
-    try {
-      const api = await promesaApi
-      if (!api?.download_url) throw new Error('La API no devolvio un enlace de descarga.')
+      const [track, api] = await Promise.all([
+        datosTrack(idTrack).catch(() => ({ titulo: null, artistas: [], imagen: null, url: urlTrack })),
+        apiSpotify(urlTrack),
+      ])
 
       const titulo = track.titulo || api?.title || 'Spotify Track'
       const artistas = track.artistas.length ? track.artistas : (api?.artist ? [api.artist] : [])
       const autor = artistas.join(', ')
+      const imagen = track.imagen || api?.thumbnail || null
+
+      if (!api?.download_url) throw new Error('La API no devolvio un enlace de descarga.')
+
+      // Primero la portada (FT) con el texto; el audio va despues.
+      if (imagen) {
+        await ctx.reply({ image: { url: imagen }, caption: `🎧 *SPOTIFY*\n🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n${urlTrack}` }).catch(() => {})
+      } else {
+        await ctx.reply(`🎧 *SPOTIFY*\n🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n${urlTrack}`).catch(() => {})
+      }
 
       // Envia el audio directo desde la URL de la API (mas rapido, sin descargar a disco).
       try {
@@ -150,6 +142,7 @@ export default {
           fileName: `${titulo}.mp3`,
         })
       } catch {
+        // Si el envio directo falla, se descarga a disco y se envia.
         const media = await downloadMedia(api.download_url, { maxBytes: 100 * MB })
         try {
           const mimetype = media.mimetype.startsWith('audio/') ? media.mimetype : 'audio/mpeg'
