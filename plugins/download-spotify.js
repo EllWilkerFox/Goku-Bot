@@ -110,9 +110,10 @@ export default {
 
     const urlTrack = `https://open.spotify.com/track/${idTrack}`
 
-    // Reaccion de lupa al mensaje del usuario (sin texto de "leyendo").
+    // Reaccion de lupa al mensaje del usuario.
     await sock.sendMessage(chat, { react: { text: '🔎', key: ctx.m?.key } }, { quoted: ctx.m }).catch(() => {})
 
+    let media = null
     try {
       const [track, api] = await Promise.all([
         datosTrack(idTrack).catch(() => ({ titulo: null, artistas: [], imagen: null, url: urlTrack })),
@@ -133,31 +134,20 @@ export default {
         await ctx.reply(`🎧 *SPOTIFY*\n🎵 *${titulo}*${autor ? `\n👤 ${autor}` : ''}\n${urlTrack}`).catch(() => {})
       }
 
-      // Envia el audio directo desde la URL de la API (mas rapido, sin descargar a disco).
-      try {
-        await ctx.reply({
-          audio: { url: api.download_url },
-          mimetype: 'audio/mpeg',
-          ptt: false,
-          fileName: `${titulo}.mp3`,
-        })
-      } catch {
-        // Si el envio directo falla, se descarga a disco y se envia.
-        const media = await downloadMedia(api.download_url, { maxBytes: 100 * MB })
-        try {
-          const mimetype = media.mimetype.startsWith('audio/') ? media.mimetype : 'audio/mpeg'
-          await ctx.reply({
-            audio: { url: media.path },
-            mimetype,
-            ptt: false,
-            fileName: `${titulo}.mp3`,
-          })
-        } finally {
-          await media.borrar().catch(() => {})
-        }
-      }
+      // Descarga el audio a disco y lo envia (como en la version que funcionaba).
+      media = await downloadMedia(api.download_url, { maxBytes: 100 * MB })
+
+      const mimetype = media.mimetype.startsWith('audio/') ? media.mimetype : 'audio/mpeg'
+      await ctx.reply({
+        audio: { url: media.path },
+        mimetype,
+        ptt: false,
+        fileName: `${titulo}.mp3`,
+      })
     } catch (e) {
       await reply(`❌ No se pudo descargar.\n${e.message}`)
+    } finally {
+      if (media) await media.borrar().catch(() => {})
     }
   },
 }
